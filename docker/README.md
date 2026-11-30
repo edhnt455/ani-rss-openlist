@@ -2,7 +2,7 @@
 
 阿里云容器镜像服务（ACR）个人版从 GitHub 源码构建 linux/amd64 Temurin 镜像，方式和 [mdcz](https://github.com/edhnt455/mdcz) 相同：工作流不登录阿里云，只推送标签，由 ACR 自动构建。
 
-ACR 使用仓库根目录的 `Dockerfile.aliyun`。它在镜像内执行 `mvn package -DskipTests`，再打进 Temurin 运行时。
+ACR 使用仓库根目录的 `Dockerfile`。它在镜像内执行 `mvn package -DskipTests`，再打进 Temurin 运行时。
 
 ## 控制台（只需配置一次）
 
@@ -22,7 +22,7 @@ ACR 使用仓库根目录的 `Dockerfile.aliyun`。它在镜像内执行 `mvn pa
    | 类型 | Tag |
    | Branch/Tag | `release-v$version` |
    | 构建上下文目录 | `/` |
-   | Dockerfile 文件名 | `Dockerfile.aliyun` |
+   | Dockerfile 文件名 | `Dockerfile` |
    | 镜像版本 | `$version` |
 
 个人版单次构建限时 30 分钟，产物是构建机的 linux/amd64。这条规则不生成 `latest`，部署时使用具体版本。GitHub Actions 里的 `ALIYUN_USERNAME`、`ALIYUN_PASSWORD` 不用配置。
