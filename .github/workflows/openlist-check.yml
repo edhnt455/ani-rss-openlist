@@ -40,7 +40,7 @@ jobs:
             exit 0
           fi
           version=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -f pom.xml)
-          acr_tag="release-v${version}-openlist"
+          acr_tag="release-v${version}"
           existing_sha=$(git ls-remote --tags origin "refs/tags/${acr_tag}" | awk 'NR == 1 {print $1}')
           if [ "$existing_sha" = "$GITHUB_SHA" ]; then
             echo "ACR tag ${acr_tag} already points at this commit"
