@@ -63,6 +63,20 @@ class OpenListRecoveryTest {
         verify(api, never()).taskRetry(anyString());
         verify(api, never()).fsAddOfflineDownload(anyString(), anyString(), anyString());
     }
+
+    @Test
+    void manualEpisodeRetryArchivesCompleteStagingFilesBeforeRetryingTheProvider() {
+        var store = store(List.of(entry("01.mkv", "E01.mkv", 100)));
+        stageComplete();
+        var downloader = downloader(store);
+        assertTrue(downloader.downloadEpisode(new Ani(), new Item().setReName("E01"), "/anime",
+                null, "task", true, System.currentTimeMillis() + 60_000));
+        assertTrue(store.get("task").isManagedEpisode());
+        assertTrue(store.get("task").isCompleted());
+        verify(api, never()).taskInfo(anyString());
+        verify(api, never()).taskRetry(anyString());
+        verify(api, never()).fsAddOfflineDownload(anyString(), anyString(), anyString());
+    }
     @Test
     void incompleteFileIsNotCompletedOrMutated() {
         var store = store(List.of(entry("01.mkv", "E01.mkv", 100)));

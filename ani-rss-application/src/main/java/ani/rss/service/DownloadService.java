@@ -47,13 +47,24 @@ public class DownloadService {
     @Resource
     private ScrapeService scrapeService;
 
+    @Resource
+    private EpisodeImportService episodeImportService;
+
     /**
      * 下载动漫
      *
      * @param ani 订阅
      */
-    @Synchronized("LOCK")
     public void downloadAni(Ani ani) {
+        if (EpisodeImportService.enabled(ani)) {
+            episodeImportService.discover(ani);
+            return;
+        }
+        downloadAniLegacy(ani);
+    }
+
+    @Synchronized("LOCK")
+    private void downloadAniLegacy(Ani ani) {
         Boolean delete = CONFIG.getDelete();
         Boolean autoDisabled = CONFIG.getAutoDisabled();
         Integer downloadCount = CONFIG.getDownloadCount();
@@ -428,6 +439,9 @@ public class DownloadService {
         String name = torrentsInfo.getName();
 
         if (!finished) return false;
+        if (torrentsInfo.isManagedOpenListEpisode()) {
+            return episodeImportService.archiveRecorded(torrentsInfo.getId());
+        }
         // Only confirmed deliveries (or an intentional configuration skip) have this tag.
         List<String> tags = torrentsInfo.getTagList();
         if (tags.contains(TorrentsTagEnum.DOWNLOAD_COMPLETE.getValue())) {

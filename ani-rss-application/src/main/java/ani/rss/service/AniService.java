@@ -208,7 +208,7 @@ public class AniService {
         Config config = ConfigUtil.CONFIG;
         AniSortTypeEnum sortType = config.getSortType();
 
-        ListAni listAni = new ListAni();
+        ListAni listAni = new ListAni().setOpenList(EpisodeImportService.usesOpenList());
         List<ListAni.WeekAni> weekAniList = new ArrayList<>();
 
         List<String> weeks = List.of("星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六");

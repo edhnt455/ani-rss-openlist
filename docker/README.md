@@ -1,0 +1,36 @@
+# 阿里云镜像发布
+
+阿里云容器镜像服务（ACR）个人版从 GitHub 源码构建 linux/amd64 Temurin 镜像，方式和 [mdcz](https://github.com/edhnt455/mdcz) 相同：工作流不登录阿里云，只推送标签，由 ACR 自动构建。
+
+ACR 使用仓库根目录的 `Dockerfile.aliyun`。它在镜像内执行 `mvn package -DskipTests`，再打进 Temurin 运行时。
+
+## 控制台（只需配置一次）
+
+1. 在阿里云 ACR 个人版打开命名空间 `skyhook-image` 下的 `ani-rss-openlist` 仓库，代码源关联 `edhnt455/ani-rss-openlist`。仓库还没有时按这个名称创建，并打开「代码变更自动构建镜像」。
+2. 在「构建」页面保留以下设置：
+
+   | 设置 | 值 |
+   | --- | --- |
+   | 代码变更自动构建镜像 | 开启 |
+   | 海外机器构建 | 开启。构建要拉取 Maven、Node、GitHub 上的依赖，以及 Docker Hub 上的 Temurin 基础镜像 |
+   | 不使用缓存 | 关闭 |
+
+3. 添加这条标签规则：
+
+   | 设置 | 值 |
+   | --- | --- |
+   | 类型 | Tag |
+   | Branch/Tag | `release-v$version` |
+   | 构建上下文目录 | `/` |
+   | Dockerfile 文件名 | `Dockerfile.aliyun` |
+   | 镜像版本 | `$version` |
+
+个人版单次构建限时 30 分钟，产物是构建机的 linux/amd64。这条规则不生成 `latest`，部署时使用具体版本。GitHub Actions 里的 `ALIYUN_USERNAME`、`ALIYUN_PASSWORD` 不用配置。
+
+## 每次发布如何触发
+
+`main` 上的推送，或在 Actions 里手动运行 `openlist-check`，会先跑 OpenList 测试，再执行 `mvn package -DskipTests`。都通过后，工作流把 `release-v<pom 版本>-openlist` 移到这次提交。版本 `3.2.63` 生成标签 `release-v3.2.63-openlist` 和镜像 `registry.cn-hangzhou.aliyuncs.com/skyhook-image/ani-rss-openlist:3.2.63-openlist`。
+
+Pull Request 不推标签。`main` 已经前进到更新的提交时，这次运行也不推标签。同一提交再次通过时，标签不变，ACR 不会因此重跑；需要重跑时在控制台对该规则点「立即构建」。
+
+在阿里云「构建日志」查看状态，成功后在「镜像版本」确认标签。

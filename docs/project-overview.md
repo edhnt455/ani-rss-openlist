@@ -13,7 +13,7 @@
 | `task` | RSS 检查、任务整理/通知、Bangumi 更新等循环任务，由 `TaskService` 启动 |
 | `service/DownloadService` | 订阅下载策略、下载路径、完成通知等业务逻辑 |
 | `service/CollectionService` | 上传种子的合集预览、过滤、集数和命名规则、合集下载分支 |
-| `.github/workflows` | OpenList 回归与打包、手动发布 JAR/EXE/镜像、上游仅在所有者明确要求时手动同步 |
+| `.github/workflows` | OpenList 测试和打包检查通过后，推送 `release-v*` 标签触发阿里云 ACR 构建 |
 
 ## 普通 OpenList 下载
 

@@ -22,6 +22,11 @@ import java.util.function.Supplier;
 public class TorrentsInfo implements Serializable {
     /** Internal notification subject; never exposed in the download-list JSON. */
     private transient ani.rss.entity.Ani collectionNotification;
+    private transient boolean managedOpenListEpisode;
+
+    private boolean openList;
+    private String episodeImportStatus;
+    private String episodeImportDetail;
 
     @Schema(description = "id")
     private String id;

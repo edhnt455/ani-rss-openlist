@@ -38,7 +38,8 @@ public class OpenListTaskStore {
 
     public synchronized void submitted(Task task) {
         tasks.values().removeIf(existing ->
-                Objects.equals(existing.getHash(), task.getHash()));
+                Objects.equals(existing.getHash(), task.getHash())
+                        && (!task.isManagedEpisode() || Objects.equals(existing.getSavePath(), task.getSavePath())));
         tasks.put(task.getId(), copy(task));
         save();
     }
@@ -89,6 +90,7 @@ public class OpenListTaskStore {
         task.setSize(size);
         task.setProgress(100);
         task.setCompleted(true);
+        task.setArchivedAt(System.currentTimeMillis());
         task.setState(OpenListTaskInfo.State.Succeeded.name());
         task.setError(null);
         save();
@@ -175,6 +177,8 @@ public class OpenListTaskStore {
                 .setOrdinaryFiles(source.getOrdinaryFiles().stream().map(CollectionFile::copy).toList())
                 .setCollectionPlanned(source.isCollectionPlanned())
                 .setSubmittedAt(source.getSubmittedAt())
+                .setArchivedAt(source.getArchivedAt())
+                .setManagedEpisode(source.isManagedEpisode())
                 .setRemoteMissingUntil(source.getRemoteMissingUntil())
                 .setRetries(source.getRetries())
                 .setTags(new ArrayList<>(source.getTags()))
@@ -234,6 +238,21 @@ public class OpenListTaskStore {
         save();
     }
 
+    public synchronized void manageEpisode(String id) {
+        var task = require(id);
+        if (!task.isManagedEpisode()) {
+            task.setManagedEpisode(true);
+            save();
+        }
+    }
+
+    public synchronized void resetEpisodeRetry(String id) {
+        var task = require(id);
+        task.setRetries(0);
+        task.setRemoteMissingUntil(0);
+        save();
+    }
+
     @Data
     @Accessors(chain = true)
     public static class CollectionFile {
@@ -267,6 +286,8 @@ public class OpenListTaskStore {
         private List<CollectionFile> ordinaryFiles = new ArrayList<>();
         private boolean collectionPlanned;
         private long submittedAt;
+        private long archivedAt;
+        private boolean managedEpisode;
         private long retries;
         private long remoteMissingUntil;
         private long size;

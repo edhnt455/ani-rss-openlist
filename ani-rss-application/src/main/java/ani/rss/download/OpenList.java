@@ -25,6 +25,7 @@ import java.io.File;
 import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 @Slf4j
 @Service
@@ -76,14 +77,14 @@ public class OpenList implements BaseDownload {
         for (OpenListTaskStore.Task task : taskStore.list()) {
             String taskId = task.getId();
             boolean completed = task.isCompleted();
-            if (!completed) {
+            if (!completed && !managed(task)) {
                 try {
                     completed = recoverTask(taskId);
                 } catch (Exception e) {
                     log.warn("OpenList 目标文件检查失败 {}: {}", taskId, e.getMessage());
                 }
             }
-            if (!completed) {
+            if (!completed && !managed(task)) {
                 try {
                     (task.getRemoteMissingUntil() > System.currentTimeMillis()
                             ? Optional.<OpenListTaskInfo>empty() : openListUtil.taskInfo(taskId)).ifPresent(info -> {
@@ -136,6 +137,8 @@ public class OpenList implements BaseDownload {
             long completedBytes = task.isCompleted() ? size : size * task.getProgress() / 100;
             List<String> taskFiles = List.copyOf(task.getFiles());
             TorrentsInfo info = new TorrentsInfo()
+                    .setOpenList(true)
+                    .setManagedOpenListEpisode(managed(task))
                     .setId(task.getId()).setHash(task.getHash()).setName(task.getName())
                     .setStartTime(task.getSubmittedAt())
                     .setState(task.isCompleted() ? TorrentsStateEnum.stoppedUP
@@ -212,29 +215,116 @@ public class OpenList implements BaseDownload {
 
     @Override
     public Boolean download(Ani ani, Item item, String savePath, File torrentFile) {
-        // windows 真该死啊
-        savePath = ReUtil.replaceAll(savePath, "^[A-z]:", "");
+        return download(ani, item, savePath, torrentFile, null, false, false, 0);
+    }
 
-        String magnet = TorrentUtil.getMagnet(torrentFile);
+    public List<OpenListTaskStore.Task> episodeTasks(String savePath) {
+        String path = cloudPath(savePath);
+        return taskStore.list().stream()
+                .filter(task -> task.getCollectionNotification() == null && task.getCollectionFiles().isEmpty())
+                .filter(task -> cloudPath(task.getSavePath()).equals(path)).toList();
+    }
+
+    public long activeUnmanagedTasks() {
+        return taskStore.list().stream().filter(task -> !managed(task) && !task.isCompleted())
+                .filter(task -> !List.of("Failed", "Canceled", "Error").contains(task.getState())).count();
+    }
+
+    private boolean managed(OpenListTaskStore.Task task) {
+        return Boolean.TRUE.equals(CONFIG.getOpenListImportEnabled()) && task.isManagedEpisode();
+    }
+
+    public boolean hasArchivedEpisode(String savePath, Predicate<String> matches, OpenListTaskStore.Task task) {
+        if (task != null) savePath = task.getSavePath();
+        var files = cloudFiles(savePath);
+        if (task != null) {
+            var expected = new LinkedHashMap<String, Long>();
+            task.getFiles().forEach(name -> expected.put(name, task.getFileSizes().get(name)));
+            if (expected.isEmpty()) {
+                task.getOrdinaryFiles().forEach(entry -> expected.put(entry.getTarget(), entry.getLength()));
+            }
+            if (!expected.isEmpty()) {
+                return expected.keySet().stream().anyMatch(FileUtils::isVideoFormat)
+                        && expected.entrySet().stream().allMatch(entry -> files.stream().anyMatch(file ->
+                        Boolean.FALSE.equals(file.getIsDir()) && entry.getKey().equals(file.getName())
+                                && file.getSize() != null && file.getSize() > 0
+                                && (entry.getValue() == null || Objects.equals(file.getSize(), entry.getValue()))));
+            }
+            if (!task.isCompleted()) return false;
+        }
+        return files.stream().anyMatch(file -> Boolean.FALSE.equals(file.getIsDir()) && FileUtils.isVideoFormat(file.getName())
+                && file.getSize() != null && file.getSize() > 0 && matches.test(file.getName()));
+    }
+
+    private List<OpenListFileInfo> cloudFiles(String path) {
+        try {
+            return openListUtil.fsListChecked(cloudPath(path), true);
+        } catch (IllegalStateException e) {
+            if (Objects.equals(e.getMessage(), "OpenList fs/list: object not found")) return List.of();
+            throw e;
+        }
+    }
+
+    private static String cloudPath(String path) {
+        return ReUtil.replaceAll(path.replace('\\', '/'), "^[A-Za-z]:", "").replaceFirst("(?<=.)/+$", "");
+    }
+
+    public boolean downloadEpisode(Ani ani, Item item, String savePath, File torrentFile,
+                                   String existingId, boolean manualRetry, long deadline) {
+        return download(ani, item, savePath, torrentFile, existingId, true, manualRetry, deadline);
+    }
+
+    private boolean download(Ani ani, Item item, String savePath, File torrentFile, String existingId,
+                             boolean managed, boolean manualRetry, long episodeDeadline) {
+        savePath = cloudPath(savePath);
         String reName = item.getReName();
         String path = savePath + "/.ani-rss-openlist-" + UUID.randomUUID();
-        String tid = null;
+        String tid = existingId;
         try {
-            for (OpenListTaskStore.Task existing : taskStore.list()) {
-                if (FileUtil.mainName(torrentFile).equals(existing.getHash())) {
+            for (OpenListTaskStore.Task existing : managed ? episodeTasks(savePath) : taskStore.list()) {
+                if (tid == null && torrentFile != null && FileUtil.mainName(torrentFile).equals(existing.getHash())) {
                     log.info("OpenList 任务已存在: {}", reName);
                     tid = existing.getId();
-                    path = existing.getStagingPath();
                     break;
                 }
             }
-            List<OpenListTaskStore.CollectionFile> expected = OpenListOrdinaryPlan.from(torrentFile,
-                    name -> CONFIG.getRename() ? getFileReName(name, reName) : name);
-            if (tid != null && taskStore.get(tid).getOrdinaryFiles().isEmpty()
-                    && taskStore.get(tid).getFiles().isEmpty()) {
-                taskStore.ordinaryFiles(tid, expected);
+            if (tid != null && managed) {
+                taskStore.manageEpisode(tid);
+                try {
+                    if (recoverTask(tid)) return true;
+                } catch (IllegalStateException e) {
+                    if (!Objects.equals(e.getMessage(), "OpenList fs/list: object not found")) throw e;
+                }
+                if (manualRetry) {
+                    try {
+                        var remote = openListUtil.taskInfo(tid);
+                        taskStore.resetEpisodeRetry(tid);
+                        if (remote.isPresent() && remote.get().getState() == OpenListTaskInfo.State.Canceled) {
+                            Assert.isTrue(retryDownload(tid), "OpenList 重试已取消的任务失败: {}", tid);
+                        }
+                    } catch (OpenListUtil.TaskMissingException e) {
+                        var task = taskStore.get(tid);
+                        if (task == null) throw new CancellationException("OpenList 下载任务已被删除");
+                        if (torrentFile == null || !cloudFiles(task.getStagingPath()).isEmpty()) {
+                            throw new IllegalStateException("OpenList 任务已不存在，暂存目录或种子需要确认后再重试");
+                        }
+                        taskStore.remove(tid);
+                        tid = null;
+                    }
+                }
+            }
+            var existing = tid == null ? null : taskStore.get(tid);
+            if (tid != null && existing == null) throw new CancellationException("OpenList 下载任务已被删除");
+            List<OpenListTaskStore.CollectionFile> expected = List.of();
+            if (torrentFile != null && (existing == null
+                    || (existing.getOrdinaryFiles().isEmpty() && existing.getFiles().isEmpty()))) {
+                expected = OpenListOrdinaryPlan.from(torrentFile,
+                        name -> CONFIG.getRename() ? getFileReName(name, reName) : name);
+                if (existing != null) taskStore.ordinaryFiles(tid, expected);
             }
             if (tid == null) {
+                Assert.notNull(torrentFile, "找不到可用的种子文件");
+                String magnet = TorrentUtil.getMagnet(torrentFile);
                 Assert.isTrue(openListUtil.mkdir(path), "OpenList 创建暂存目录失败: {}", path);
 
                 try {
@@ -248,16 +338,20 @@ public class OpenList implements BaseDownload {
                         .setId(tid).setHash(FileUtil.mainName(torrentFile))
                         .setName(reName).setSavePath(savePath).setStagingPath(path)
                         .setTags(new ArrayList<>(newTags(ani, item))).setOrdinaryFiles(expected)
+                        .setManagedEpisode(managed)
                         .setSubmittedAt(System.currentTimeMillis()));
             }
 
             // 记录开始时间
-            long deadline = System.currentTimeMillis()
+            long deadline = managed ? episodeDeadline : System.currentTimeMillis()
                     + Math.max(1, CONFIG.getOpenListDownloadTimeout()) * 60_000L;
 
             // 重试次数
             long retry = taskStore.get(tid).getRetries();
             while (true) {
+                if (managed && Thread.currentThread().isInterrupted()) {
+                    throw new CancellationException("Ani-RSS 正在停止，重启后继续处理");
+                }
                 var current = taskStore.get(tid);
                 if (current == null || deletingTasks.contains(tid)) {
                     throw new CancellationException("OpenList 下载任务已被删除");
@@ -352,6 +446,7 @@ public class OpenList implements BaseDownload {
             if (tid != null) {
                 taskStore.failed(tid, e.getMessage());
             }
+            if (managed && tid == null) throw new IllegalStateException(e.getMessage(), e);
             log.error(e.getMessage(), e);
         }
         return false;

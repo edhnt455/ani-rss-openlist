@@ -45,7 +45,7 @@
                   <el-icon>
                     <Files/>
                   </el-icon>
-                  列表
+                  {{ openListMode ? '分集管理' : '列表' }}
                 </el-text>
               </el-dropdown-item>
               <el-dropdown-item @click="emit('cover', item)">
@@ -132,7 +132,7 @@
 import {computed, ref} from "vue";
 import {Delete, Edit as EditIcon, Files, Fold, Picture, Refresh, RefreshRight, Star} from "@element-plus/icons-vue";
 import {ElMessage, ElText} from "element-plus";
-import {coverClickAction, showLastDownloadTime, showScore, toApiFile} from "@/js/global.js";
+import {coverClickAction, openListMode, showLastDownloadTime, showScore, toApiFile} from "@/js/global.js";
 import {fromNow} from "@/js/format.js";
 import * as http from "@/js/http.js";
 
@@ -180,6 +180,10 @@ const scrape = force => {
 }
 
 const handleCoverClick = () => {
+  if (openListMode.value) {
+    emit('playlist', props.item)
+    return
+  }
   const action = ['edit', 'playlist', 'cover'].includes(coverClickAction.value)
       ? coverClickAction.value
       : 'cover'

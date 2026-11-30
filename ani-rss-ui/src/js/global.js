@@ -1,4 +1,7 @@
 import {useColorMode, useDark, useDebounceFn, useEventListener, useLocalStorage} from "@vueuse/core";
+import {ref} from "vue";
+
+export const openListMode = ref(false)
 
 /**
  * 保存登录信息

@@ -1,0 +1,5 @@
+ani-rss-ui/node_modules
+ani-rss-ui/node
+**/.pnpm-store
+artifacts
+coverage

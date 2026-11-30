@@ -1,5 +1,6 @@
 import api from "@/js/api.js";
 import {md5} from "js-md5";
+import {openListMode} from "@/js/global.js";
 
 /**
  * 获取设置
@@ -12,13 +13,23 @@ export let config = () => api.post('api/config')
  * @param config 设置
  * @returns {Promise<unknown>}
  */
-export let setConfig = (config) => api.post('api/setConfig', config);
+export let setConfig = (config) => api.post('api/setConfig', config).then(res => {
+    openListMode.value = config.downloadToolType === 'OpenList'
+    return res
+});
 
 /**
  * 订阅列表
  * @returns {Promise<unknown>}
  */
-export let listAni = () => api.post('api/listAni')
+export let listAni = () => api.post('api/listAni').then(res => {
+    openListMode.value = !!res.data.openList
+    return res
+})
+
+export const openListEpisodes = (id) => api.post('api/openList/episodes', {id}, {silent: true})
+export const checkOpenListEpisodes = (id, episode) => api.post('api/openList/episodes/check', {id, episode})
+export const testOpenListImport = (config) => api.post('api/openList/import/test', config)
 
 /**
  * 添加订阅

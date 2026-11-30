@@ -18,6 +18,8 @@ public class ListAni implements Serializable {
 
     private Integer total;
 
+    private boolean openList;
+
     @Data
     @Accessors(chain = true)
     @AllArgsConstructor

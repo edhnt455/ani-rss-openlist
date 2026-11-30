@@ -127,6 +127,11 @@ public class NotificationUtil {
 
     public static void sendCompletion(Config config, Ani ani, String text, String task,
                                       java.util.function.BooleanSupplier acknowledge) {
+        sendTracked(config, ani, text, task, NotificationStatusEnum.DOWNLOAD_END, acknowledge);
+    }
+
+    public static void sendTracked(Config config, Ani ani, String text, String task, NotificationStatusEnum status,
+                                   java.util.function.BooleanSupplier acknowledge) {
         var channels = new java.util.ArrayList<CompletionNotificationDelivery.Channel>();
         if (Boolean.TRUE.equals(ani.getMessage())) {
             int index = 0;
@@ -134,13 +139,13 @@ public class NotificationUtil {
                     .sorted(Comparator.comparingLong(NotificationConfig::getSort)).toList()) {
                 int ordinal = index++;
                 if (!Boolean.TRUE.equals(source.getEnable()) || source.getStatusList() == null
-                        || !source.getStatusList().contains(NotificationStatusEnum.DOWNLOAD_END)
+                        || !(source.getStatusList().contains(status) || status == NotificationStatusEnum.EMBY_IMPORTED
+                        && source.getStatusList().contains(NotificationStatusEnum.DOWNLOAD_END))
                         || source.getNotificationType() == null || !NOTIFICATION_MAP.containsKey(source.getNotificationType())) continue;
-                if (ani.getCollectionDownloadPath() != null
-                        && (source.getNotificationType() == NotificationTypeEnum.FILE_MOVE
-                        || source.getNotificationType() == NotificationTypeEnum.OPEN_LIST_UPLOAD)) {
-                    // This subject describes cloud files, not a local subscription directory.
-                    log.info("OpenList 合集跳过本地文件处理渠道 task={} type={}", task, source.getNotificationType());
+                var type = source.getNotificationType();
+                if ((ani.getCollectionDownloadPath() != null || status == NotificationStatusEnum.EMBY_IMPORTED)
+                        && (type == NotificationTypeEnum.FILE_MOVE || type == NotificationTypeEnum.OPEN_LIST_UPLOAD)
+                        || status == NotificationStatusEnum.EMBY_IMPORTED && type == NotificationTypeEnum.EMBY_REFRESH) {
                     continue;
                 }
                 var snapshot = cn.hutool.core.util.ObjectUtil.clone(source);
@@ -148,7 +153,7 @@ public class NotificationUtil {
                 String key = completionChannelKey(ordinal, snapshot);
                 BaseNotification sender = ReflectUtil.newInstance(NOTIFICATION_MAP.get(snapshot.getNotificationType()));
                 channels.add(new CompletionNotificationDelivery.Channel(key, () -> deliver(
-                        sender, snapshot, subject, text, NotificationStatusEnum.DOWNLOAD_END)));
+                        sender, snapshot, subject, text, status)));
             }
         }
         if (channels.isEmpty()) log.info("完成通知按配置跳过 task={} title={}", task, ani.getTitle());

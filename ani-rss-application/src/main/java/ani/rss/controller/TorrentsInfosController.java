@@ -5,7 +5,9 @@ import ani.rss.entity.torrent.TorrentsInfo;
 import ani.rss.entity.web.Result;
 import ani.rss.util.other.TorrentUtil;
 import ani.rss.service.DownloadTaskDeletion;
+import ani.rss.service.EpisodeImportService;
 import io.swagger.v3.oas.annotations.Operation;
+import jakarta.annotation.Resource;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -16,11 +18,15 @@ import java.util.List;
 @RestController
 public class TorrentsInfosController extends BaseController {
 
+    @Resource
+    private EpisodeImportService episodeImportService;
+
     @Auth
     @Operation(summary = "下载列表")
     @PostMapping("/torrentsInfos")
     public Result<List<TorrentsInfo>> torrentsInfos() {
         List<TorrentsInfo> torrentsInfos = TorrentUtil.getTorrentsInfos();
+        torrentsInfos.forEach(episodeImportService::describe);
         return Result.success(torrentsInfos);
     }
 

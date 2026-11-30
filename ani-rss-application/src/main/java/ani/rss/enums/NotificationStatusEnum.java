@@ -12,6 +12,7 @@ public enum NotificationStatusEnum {
      * 下载完成
      */
     DOWNLOAD_END("🎉", "下载完成"),
+    EMBY_IMPORTED("🎉", "Emby 已入库"),
     /**
      * 缺集
      */

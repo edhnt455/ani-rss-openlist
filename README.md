@@ -36,13 +36,26 @@
 
 **下载任务清理：** WebUI 的“下载”页支持逐个“删除任务”；“失败”标签页可一键“清理失败任务”。这些操作只删除任务和记录，保留已下载文件及暂存目录，不会删除订阅或种子缓存。OpenList 后台已不存在的历史失败任务也可清理，无需手工修改 `openlist-tasks.json`。后台状态查询或删除失败时保留记录并提示重试；批量清理会跳过已恢复的任务。持续启用的订阅仍可能按原有规则发起后续下载。
 
-手动运行 `build` 工作流并通过检查后会生成 [GitHub Release](https://github.com/KKKKeybird/ani-rss-openlist/releases) 并构建多架构 Docker 镜像。镜像发布到 `ghcr.io/kkkkeybird/ani-rss-openlist:latest`，OpenJ9 变体使用 `:openj9`；版本标签随每次发布生成。这个 fork 不会覆盖上游的 Docker 镜像。默认 Release 标签跟随上游版本并加 `-openlist`，例如 `v3.2.51-openlist`。按维护者要求发布修订版时，可手动指定 `release_revision=r1`，生成 `v3.2.51-openlist-r1`，应用版本仍为 `3.2.51`；不自动生成修订号或构建计数。每次发布同时更新 `latest` 和 `openj9` 滚动标签。默认不覆盖已有版本标签；明确要求更新同一版本时，可手动运行 `build` 并开启 `replace_existing_release`，在检查和打包成功后更新同名标签及 Release 附件，随后推送镜像。
-
-仓库保留上游的 `build.yml` 手动发布流程：在 Actions 中选择 `build` → `Run workflow`，依次完成 OpenList 检查、打包、发布 Release、构建并推送 Temurin 和 OpenJ9 多架构镜像。Release 沿用上游的 `softprops/action-gh-release` 和 `UPDATE.md` 发布说明；若该 action 上传附件失败，自动使用 GitHub CLI 补齐附件并发布，补救失败则工作流失败。镜像使用本 fork 的 GHCR 地址。`openlist-check.yml` 执行回归测试和完整构建；没有启用自动拉取上游的工作流。
+推送到 `main` 或手动运行 `openlist-check` 时，工作流先跑 OpenList 相关测试，再执行 `mvn package -DskipTests` 确认能编译打包。两步都通过后，把标签 `release-v<版本>-openlist` 指到这次提交。版本 `3.2.63` 对应 `release-v3.2.63-openlist`，阿里云 ACR 据此构建 `registry.cn-hangzhou.aliyuncs.com/skyhook-image/ani-rss-openlist:3.2.63-openlist`。Pull Request 只做测试和编译检查。规则见 [Docker 镜像说明](docker/README.md)。
 
 **上游自动同步已关闭。** 不再定时跟随上游、自动创建同步 PR 或自动合并。仅在仓库所有者明确要求时手动获取选定的上游正式版本，优先保留 OpenList 功能，修复冲突并验证合集等回归后再合并。云端维护定时任务也已暂停，不会因空轮询消耗 Codex 额度。
 
 OpenList 没有通用的做种比率、上传限速与全局 Tracker API；这些 qBittorrent 功能无法在 OpenList 后端等价实现。上游文档适用于通用功能，OpenList 的差异以本仓库记录为准。
+
+### 从 OpenList 跟踪到 Emby 入库
+
+如果 MoviePilot 会把云盘视频生成 STRM 给 Emby，在 Ani-RSS 容器的 `volumes` 下增加一条只读挂载，例如：
+
+```yaml
+volumes:
+  - /volume4/Media/Animation/Strm:/strm:ro
+```
+
+打开「设置 → 下载 → Emby 入库跟踪」，启用「逐集处理」。填写 Ani-RSS 的 STRM 目录 `/strm`、Emby 容器内同一目录的路径、Emby 地址和 API 密钥。点「测试并读取媒体库」，选中动漫库后保存。文件按番剧目录、季和集匹配，例如 `碧蓝之海 (2018)/Season 3/碧蓝之海 - S03E01 - 第 1 集.strm`。Emby 的目录映射可以使用另一个根路径。在 Emby 维持媒体库实时监控或定时扫描，Ani-RSS 读取入库结果。
+
+点击订阅封面可查看各集的归档、STRM 生成和入库状态。启用逐集处理后，Ani-RSS 从 RSS 提供的最早未入库集开始，同一部番的下一集要等当前集确认入库。已有的入库条目直接登记。默认每分钟检查一次，等待超过 30 分钟时提醒一次并继续检查。可以把设置中的回调地址添加到 Emby 的「新媒体已添加」Webhook，让 Ani-RSS 提前核对。
+
+通知沿用订阅开关和已启用的通知渠道。「下载完成」或「Emby 已入库」订阅入库成功提醒，「错误」订阅超时和失败提醒。下载或归档失败时，在分集管理里点「重试本集」。云盘已归档后，可在 MoviePilot 或 Emby 处理，再点「重新检查」。分集记录保存于配置目录的 `openlist-episodes.json`，与 OpenList 下载任务记录分开保存。
 
 ### OpenList 合集下载
 

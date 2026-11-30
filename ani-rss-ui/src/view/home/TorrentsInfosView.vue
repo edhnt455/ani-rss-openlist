@@ -79,17 +79,20 @@
             <div class="flex torrents-footer">
               <div class="torrents-tags">
                 <el-tag v-for="tag in torrentsInfo['tagList']" type="info">
-                  {{ tag }}
+                  {{ torrentsInfo.openList && tag === '下载完成' ? '云盘已归档' : tag }}
                 </el-tag>
               </div>
               <div>
                 <el-tag type="primary">
-                  {{ torrentsInfo['state'] }}
+                  {{ downloadStatus(torrentsInfo) }}
                 </el-tag>
                 <el-button class="delete-task-button" type="danger" plain size="small"
                            :disabled="deleting" @click="deleteTask(torrentsInfo)">删除任务</el-button>
               </div>
             </div>
+            <el-text v-if="torrentsInfo.episodeImportDetail" type="info" size="small">
+              {{ torrentsInfo.episodeImportDetail }}
+            </el-text>
           </el-card>
         </el-scrollbar>
       </div>
@@ -158,6 +161,14 @@ const currentSortLabel = computed(() => sortTypeList.find(item => item.value ===
 
 const isCompleted = item => {
   return item.state === 'stoppedUP'
+}
+
+const downloadStatus = item => {
+  if (!item.openList || !isCompleted(item)) return item.state
+  if (item.episodeImportStatus === 'IMPORTED') return 'Emby 已入库'
+  if (item.episodeImportStatus === 'STRM_READY') return 'STRM 已生成 · 等待 Emby'
+  if (item.episodeImportStatus === 'ARCHIVED') return '云盘已归档 · 等待 STRM'
+  return '云盘已归档'
 }
 
 const formatTorrentSize = bytes => {

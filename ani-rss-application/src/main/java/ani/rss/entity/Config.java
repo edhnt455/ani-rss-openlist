@@ -631,6 +631,15 @@ public class Config implements Serializable {
     @SerializedName(value = "openListDownloadRetryNumber", alternate = "alistDownloadRetryNumber")
     private Long openListDownloadRetryNumber;
 
+    private Boolean openListImportEnabled;
+    private String openListStrmRoot;
+    private String embyImportHost;
+    private String embyImportApiKey;
+    private String embyImportLibraryId;
+    private String embyImportStrmRoot;
+    private String embyImportWebhookToken;
+    private Integer openListImportTimeoutMinutes;
+
     /**
      * 设置备份
      */

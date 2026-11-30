@@ -1,4 +1,4 @@
-name: OpenList compatibility check
+name: OpenList check
 
 on:
   push:
@@ -8,10 +8,14 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: openlist-check-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  test:
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -20,7 +24,34 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
-      - name: Compile and run OpenList tests
-        run: mvn -B -pl ani-rss-application -am -Dtest=OpenListTaskStoreTest,OpenListUtilTest,OpenListCollectionOrganizerTest,OpenListCollectionServiceTest,OpenListUpstreamCompatibilityTest,OpenListCompletionVerifierTest,OpenListStagingCleanerTest,OpenListTaskDeletionTest,DownloadTaskDeletionTest,UpstreamBatchSubscriptionTest,OpenListRecoveryTest,OpenListOrdinaryPlanTest,UpstreamPinyinCompatibilityTest,UpstreamSubscriptionOverrideTest,UpstreamProcrastinatingTest,TorrentFilenameEncodingTest,CompletionNotificationDeliveryTest,NotificationResultTest,DownloadCompletionNotificationTest,RenameTaskNotificationTest,CompletionDispatchTest,OpenListCollectionNotificationTest,Upstream357CompatibilityTest,Upstream360NotificationTest,Upstream363LoginReminderTest -Dsurefire.failIfNoSpecifiedTests=false test
-      - name: Build release artifacts
-        run: bash ./package.sh
+      - name: Run OpenList tests
+        run: mvn -B -pl ani-rss-application -am -Dtest=EpisodeImportServiceTest,OpenListTaskStoreTest,OpenListUtilTest,OpenListCollectionOrganizerTest,OpenListCollectionServiceTest,OpenListUpstreamCompatibilityTest,OpenListCompletionVerifierTest,OpenListStagingCleanerTest,OpenListTaskDeletionTest,DownloadTaskDeletionTest,UpstreamBatchSubscriptionTest,OpenListRecoveryTest,OpenListOrdinaryPlanTest,UpstreamPinyinCompatibilityTest,UpstreamSubscriptionOverrideTest,UpstreamProcrastinatingTest,TorrentFilenameEncodingTest,CompletionNotificationDeliveryTest,NotificationResultTest,DownloadCompletionNotificationTest,RenameTaskNotificationTest,CompletionDispatchTest,OpenListCollectionNotificationTest,Upstream357CompatibilityTest,Upstream360NotificationTest,Upstream363LoginReminderTest -Dsurefire.failIfNoSpecifiedTests=false test
+      - name: Verify the project packages
+        run: mvn -B -DskipTests package
+      - name: Push Aliyun ACR build tag
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tip=$(git ls-remote origin refs/heads/main | awk 'NR == 1 {print $1}')
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "main is ${tip}; this run is ${GITHUB_SHA}, so skip the tag"
+            exit 0
+          fi
+          version=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -f pom.xml)
+          acr_tag="release-v${version}-openlist"
+          existing_sha=$(git ls-remote --tags origin "refs/tags/${acr_tag}" | awk 'NR == 1 {print $1}')
+          if [ "$existing_sha" = "$GITHUB_SHA" ]; then
+            echo "ACR tag ${acr_tag} already points at this commit"
+            exit 0
+          fi
+          if [ -n "$existing_sha" ]; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${acr_tag}" \
+              -f sha="$GITHUB_SHA" -F force=true
+          else
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f ref="refs/tags/${acr_tag}" \
+              -f sha="$GITHUB_SHA"
+          fi
+          echo "Pushed ${acr_tag} to trigger Aliyun ACR"

@@ -1,5 +1,6 @@
 <template>
   <PlayStartView ref="playStartRef"/>
+  <EpisodeImportView ref="episodeImportRef"/>
   <el-dialog v-model="dialogVisible" :title="ani.title" center>
     <div v-loading="listLoading" v-if="list.length || listLoading">
       <el-scrollbar style="height: 500px;">
@@ -46,6 +47,8 @@
 <script setup>
 import {ref} from "vue";
 import PlayStartView from "./PlayStartView.vue";
+import EpisodeImportView from "@/view/home/EpisodeImportView.vue";
+import {openListMode} from "@/js/global.js";
 import {fromNow} from "@/js/format.js";
 import * as http from "@/js/http.js";
 
@@ -55,12 +58,17 @@ const list = ref([])
 
 let ani = ref({})
 let playStartRef = ref()
+const episodeImportRef = ref()
 
 let playStartShow = (it) => {
   playStartRef.value?.show(JSON.parse(JSON.stringify(it)))
 }
 
 const show = (it) => {
+  if (openListMode.value) {
+    episodeImportRef.value?.show(it)
+    return
+  }
   ani.value = it
   listLoading.value = true
   list.value = []

@@ -17,6 +17,7 @@
         <el-checkbox-group v-model:model-value="notificationConfig['statusList']">
           <el-checkbox label="开始下载" value="DOWNLOAD_START"/>
           <el-checkbox label="下载完成" value="DOWNLOAD_END"/>
+          <el-checkbox label="Emby 已入库" value="EMBY_IMPORTED"/>
           <el-checkbox label="缺集" value="OMIT"/>
           <el-checkbox label="错误" value="ERROR"/>
           <el-checkbox label="订阅完结" value="COMPLETED"/>

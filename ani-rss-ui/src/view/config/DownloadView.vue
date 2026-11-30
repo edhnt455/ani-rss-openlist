@@ -136,6 +136,8 @@
       </SettingsItem>
     </section>
 
+    <OpenListImportSettings v-if="props.config.downloadToolType === 'OpenList'" :config="props.config"/>
+
     <section class="settings-section">
       <div class="settings-section-heading">
         <h3>保存与清理</h3>
@@ -253,6 +255,7 @@
 
 <script setup>
 import SettingsItem from "@/view/custom/SettingsItem.vue";
+import OpenListImportSettings from "@/view/config/download/OpenListImportSettings.vue";
 import {ref} from "vue";
 import {ElMessage, ElText} from "element-plus";
 import {Key, User} from "@element-plus/icons-vue";
@@ -316,18 +319,6 @@ let props = defineProps(['config'])
   border-top: 1px solid var(--el-border-color-extra-light);
 }
 
-.settings-section-heading {
-  margin-bottom: 18px;
-}
-
-.settings-section-heading h3 {
-  margin: 0;
-  color: var(--el-text-color-primary);
-  font-size: 15px;
-  font-weight: 650;
-  line-height: 1.4;
-}
-
 .download-test-button {
   display: flex;
   width: 100%;
@@ -342,13 +333,25 @@ let props = defineProps(['config'])
   border-top: 0;
 }
 
+.download-settings-form :deep(.settings-section-heading) {
+  margin-bottom: 18px;
+}
+
+.download-settings-form :deep(.settings-section-heading h3) {
+  margin: 0;
+  color: var(--el-text-color-primary);
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
 @media (max-width: 700px) {
   .settings-section + .settings-section {
     margin-top: 22px;
     padding-top: 20px;
   }
 
-  .settings-section-heading {
+  .download-settings-form :deep(.settings-section-heading) {
     margin-bottom: 15px;
   }
 }
