@@ -2,6 +2,10 @@
 # the jar produced by GitHub Actions. Compile that jar in this stage.
 FROM maven:3.9.16-eclipse-temurin-25 AS build
 USER root
+# The Node binary installed by frontend-maven-plugin needs libatomic.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
 RUN mvn -B package -DskipTests --file pom.xml \
