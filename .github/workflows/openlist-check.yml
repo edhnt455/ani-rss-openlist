@@ -3,9 +3,6 @@ name: OpenList check
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: write
@@ -29,7 +26,6 @@ jobs:
       - name: Verify the project packages
         run: mvn -B -DskipTests package
       - name: Push Aliyun ACR build tag
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -52,18 +48,18 @@ jobs:
             version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
             acr_tag="release-v${version}"
             OLD_VERSION="$old_version" NEW_VERSION="$version" python3 -c '
-import os, pathlib, re
-old = os.environ["OLD_VERSION"]
-new = os.environ["NEW_VERSION"]
-pattern = re.compile(r"(<artifactId>ani-rss</artifactId>\s*<version>)" + re.escape(old) + r"(</version>)")
-for name in ("pom.xml", "ani-rss-application/pom.xml", "ani-rss-ui/pom.xml"):
-    path = pathlib.Path(name)
-    text = path.read_text()
-    updated, count = pattern.subn("\\g<1>" + new + "\\2", text, count=1)
-    if count != 1:
-        raise SystemExit("did not update version in " + name)
-    path.write_text(updated)
-'
+          import os, pathlib, re
+          old = os.environ["OLD_VERSION"]
+          new = os.environ["NEW_VERSION"]
+          pattern = re.compile(r"(<artifactId>ani-rss</artifactId>\s*<version>)" + re.escape(old) + r"(</version>)")
+          for name in ("pom.xml", "ani-rss-application/pom.xml", "ani-rss-ui/pom.xml"):
+              path = pathlib.Path(name)
+              text = path.read_text()
+              updated, count = pattern.subn("\\g<1>" + new + "\\2", text, count=1)
+              if count != 1:
+                  raise SystemExit("did not update version in " + name)
+              path.write_text(updated)
+          '
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add pom.xml ani-rss-application/pom.xml ani-rss-ui/pom.xml

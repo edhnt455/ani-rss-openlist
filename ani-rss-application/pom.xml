@@ -5,7 +5,7 @@
     <parent>
         <groupId>ani.rss</groupId>
         <artifactId>ani-rss</artifactId>
-        <version>3.2.64</version>
+        <version>3.2.65</version>
     </parent>
 
     <artifactId>ani-rss-application</artifactId>
@@ -27,7 +27,8 @@
         </repository>
         <repository>
             <id>tmdb-api</id>
-            <url>https://raw.github.com/wushuo894/tmdb-api/mvn-repo</url>
+            <!-- Pin the 1.0.10 publication because mvn-repo only retains the latest version. -->
+            <url>https://raw.githubusercontent.com/wushuo894/tmdb-api/5ec05b2eb15393557fedb26ab884ad1cca7d0bd7</url>
         </repository>
     </repositories>
 
