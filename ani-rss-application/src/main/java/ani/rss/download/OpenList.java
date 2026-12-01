@@ -234,45 +234,88 @@ public class OpenList implements BaseDownload {
         return Boolean.TRUE.equals(CONFIG.getOpenListImportEnabled()) && task.isManagedEpisode();
     }
 
-    public boolean hasArchivedEpisode(String savePath, Predicate<String> matches, OpenListTaskStore.Task task) {
-        if (task != null) savePath = task.getSavePath();
-        var files = cloudFiles(savePath);
-        if (task != null) {
-            var expected = new LinkedHashMap<String, Long>();
-            task.getFiles().forEach(name -> expected.put(name, task.getFileSizes().get(name)));
-            if (expected.isEmpty()) {
-                task.getOrdinaryFiles().forEach(entry -> expected.put(entry.getTarget(), entry.getLength()));
-            }
-            if (!expected.isEmpty()) {
-                return expected.keySet().stream().anyMatch(FileUtils::isVideoFormat)
-                        && expected.entrySet().stream().allMatch(entry -> files.stream().anyMatch(file ->
-                        Boolean.FALSE.equals(file.getIsDir()) && entry.getKey().equals(file.getName())
-                                && file.getSize() != null && file.getSize() > 0
-                                && (entry.getValue() == null || Objects.equals(file.getSize(), entry.getValue()))));
-            }
-            if (!task.isCompleted()) return false;
+    public record EpisodeArchive(String path, List<OpenListFileInfo> videos, String problem) {}
+
+    public EpisodeArchive checkEpisodeArchive(String savePath, Predicate<String> matches, OpenListTaskStore.Task task) {
+        String path = cloudPath(task == null ? savePath : task.getSavePath());
+        List<OpenListFileInfo> files;
+        try {
+            files = openListUtil.fsListChecked(path, true);
+        } catch (IllegalStateException e) {
+            if (cloudDirectoryMissing(e)) return new EpisodeArchive(path, List.of(), "OpenList 归档目录不存在");
+            throw e;
         }
-        return files.stream().anyMatch(file -> Boolean.FALSE.equals(file.getIsDir()) && FileUtils.isVideoFormat(file.getName())
-                && file.getSize() != null && file.getSize() > 0 && matches.test(file.getName()));
+        if (task != null) {
+            var expected = archivePlan(task);
+            if (!expected.isEmpty()) {
+                List<OpenListFileInfo> videos = new ArrayList<>();
+                for (var entry : expected.entrySet()) {
+                    String name = entry.getKey();
+                    var found = files.stream().filter(file -> name.equals(file.getName())).toList();
+                    if (found.isEmpty()) return new EpisodeArchive(path, List.of(), "缺少归档文件「" + name + "」");
+                    if (found.size() > 1) return new EpisodeArchive(path, List.of(), "存在多份同名归档文件「" + name + "」");
+                    OpenListFileInfo file = found.getFirst();
+                    if (!Boolean.FALSE.equals(file.getIsDir())) {
+                        return new EpisodeArchive(path, List.of(), "归档路径没有返回普通文件「" + name + "」");
+                    }
+                    if (file.getSize() == null || file.getSize() <= 0) {
+                        return new EpisodeArchive(path, List.of(), "归档文件大小无效「" + name + "」：" + file.getSize());
+                    }
+                    if (entry.getValue() != null && !Objects.equals(entry.getValue(), file.getSize())) {
+                        return new EpisodeArchive(path, List.of(), "归档文件大小不符「" + name + "」，预期 "
+                                + entry.getValue() + " 字节，实际 " + file.getSize() + " 字节");
+                    }
+                    if (FileUtils.isVideoFormat(name)) videos.add(file.setPath(path));
+                }
+                return new EpisodeArchive(path, List.copyOf(videos), videos.isEmpty() ? "归档计划没有可用的视频文件" : null);
+            }
+            if (!task.isCompleted()) return new EpisodeArchive(path, List.of(), "下载任务尚未归档，且没有可核对的文件计划");
+        }
+        var videos = files.stream().filter(file -> Boolean.FALSE.equals(file.getIsDir()) && FileUtils.isVideoFormat(file.getName()))
+                .filter(file -> matches.test(file.getName())).toList();
+        var usable = videos.stream().filter(file -> file.getSize() != null && file.getSize() > 0)
+                .map(file -> file.setPath(path)).toList();
+        String problem = usable.isEmpty()
+                ? videos.isEmpty() ? "未找到与本集匹配的视频" : "匹配的视频大小无效「" + videos.getFirst().getName() + "」"
+                : null;
+        return new EpisodeArchive(path, usable, problem);
+    }
+
+    public Optional<OpenListFileInfo> findRelocatedEpisodeVideo(String directory, Predicate<String> matches,
+                                                               OpenListTaskStore.Task task) {
+        if (!task.isCompleted()) return Optional.empty();
+        var videos = archivePlan(task).entrySet().stream().filter(entry -> FileUtils.isVideoFormat(entry.getKey())).toList();
+        if (videos.size() != 1) return Optional.empty();
+        var expected = videos.getFirst();
+        if (expected.getValue() == null || expected.getValue() <= 0) return Optional.empty();
+
+        String path = cloudPath(directory);
+        var candidates = cloudFiles(path).stream().filter(file -> Boolean.FALSE.equals(file.getIsDir()))
+                .filter(file -> FileUtils.isVideoFormat(file.getName()) && expected.getValue().equals(file.getSize()))
+                .filter(file -> expected.getKey().equals(file.getName()) || matches.test(file.getName())).toList();
+        return candidates.size() == 1 ? Optional.of(candidates.getFirst().setPath(path)) : Optional.empty();
+    }
+
+    private static Map<String, Long> archivePlan(OpenListTaskStore.Task task) {
+        var expected = new LinkedHashMap<String, Long>();
+        task.getFiles().forEach(name -> expected.put(name, task.getFileSizes().get(name)));
+        if (expected.isEmpty()) {
+            task.getOrdinaryFiles().forEach(entry -> expected.put(entry.getTarget(), entry.getLength()));
+        }
+        return expected;
     }
 
     private List<OpenListFileInfo> cloudFiles(String path) {
         try {
             return openListUtil.fsListChecked(cloudPath(path), true);
         } catch (IllegalStateException e) {
-            if (Objects.equals(e.getMessage(), "OpenList fs/list: object not found")) return List.of();
+            if (cloudDirectoryMissing(e)) return List.of();
             throw e;
         }
     }
 
-    public List<OpenListFileInfo> archivedEpisodeFiles(String savePath, Predicate<String> matches,
-                                                     OpenListTaskStore.Task task) {
-        if (!hasArchivedEpisode(savePath, matches, task)) return List.of();
-        String path = task == null ? savePath : task.getSavePath();
-        return cloudFiles(path).stream().filter(file -> Boolean.FALSE.equals(file.getIsDir()))
-                .filter(file -> task != null && !task.getFiles().isEmpty()
-                        ? task.getFiles().contains(file.getName()) : matches.test(file.getName()))
-                .peek(file -> file.setPath(path)).toList();
+    private static boolean cloudDirectoryMissing(IllegalStateException e) {
+        return Objects.equals(e.getMessage(), "OpenList fs/list: object not found");
     }
 
     private static String cloudPath(String path) {

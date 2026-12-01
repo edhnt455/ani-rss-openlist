@@ -1,5 +1,6 @@
 package ani.rss.service;
 
+import ani.rss.commons.ExceptionUtils;
 import ani.rss.download.OpenList;
 import ani.rss.download.OpenListTaskStore;
 import ani.rss.entity.Ani;
@@ -13,7 +14,7 @@ import ani.rss.util.other.ConfigUtil;
 import ani.rss.util.other.ItemsUtil;
 import ani.rss.util.other.NotificationUtil;
 import ani.rss.util.other.TorrentUtil;
-import cn.hutool.core.util.ObjectUtil;
+import cn.hutool.core.io.FileUtil;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,9 +31,11 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -141,7 +144,9 @@ public class EpisodeImportService {
         if (!Boolean.TRUE.equals(ani.getEnable())) throw new IllegalArgumentException("请先启用订阅");
         var request = generation.remove(key);
         if (request != null) request.cancel(true);
-        store.update(key, old -> old.status() == Status.FAILED ? old.retry() : old);
+        String path = !row.archived() && row.taskId() == null && findTask(row, openList.episodeTasks(row.savePath())) == null
+                ? downloadService.getDownloadPath(ani) : row.savePath();
+        store.update(key, old -> old.status() == Status.FAILED ? old.retry(path) : old);
     }
 
     @Scheduled(initialDelay = 5000, fixedDelay = 2000)
@@ -172,7 +177,7 @@ public class EpisodeImportService {
         if (workers.isShutdown() || !scheduled.compareAndSet(false, true)) return;
         workers.execute(() -> {
             try { process(); }
-            catch (Exception e) { log.error("OpenList STRM 队列处理失败 ({})", e.getClass().getSimpleName()); }
+            catch (Exception e) { log.error("OpenList STRM 队列处理失败 · {}", failureDetail(e)); }
             finally { scheduled.set(false); }
         });
     }
@@ -203,7 +208,13 @@ public class EpisodeImportService {
                     keepGoing = advance(next.ani(), row);
                 } catch (Exception e) {
                     if (Thread.currentThread().isInterrupted()) return;
-                    keepGoing = stageFailure(store.get(row.key()), null, "暂时无法处理任务，请检查 OpenList 和 MoviePilot 连接");
+                    Episode current = store.get(row.key());
+                    if (current == null || completed(current) || current.status() == Status.FAILED) {
+                        log.error("OpenList 分集状态已保存，后续处理失败 episode={} reason={}", row.item().getReName(), failureDetail(e));
+                        keepGoing = true;
+                    } else {
+                        keepGoing = stageFailure(current, null, "分集处理异常 · " + failureDetail(e));
+                    }
                 }
                 sendPending(next.ani());
                 if (!keepGoing) return;
@@ -245,35 +256,57 @@ public class EpisodeImportService {
     private boolean advance(Ani ani, Episode row) {
         var task = findTask(row, openList.episodeTasks(row.savePath()));
         if (row.status() == Status.DOWNLOADING && task != null && !task.isCompleted()) return download(ani, row, task);
+        EpisodeImportProbe.Strm strm;
         try {
-            if (row.strm() != null && Files.isRegularFile(MoviePilotStrmClient.strmPath(CONFIG, row.strm()))) {
-                return complete(ani, row, task, row.strm());
-            }
-            var strm = EpisodeImportProbe.findStrm(CONFIG, ani, row.key().number());
-            if (strm.relativePath() != null) return complete(ani, row, task, strm.relativePath());
-            if (strm.problem() != null) return stageFailure(row, task, strm.problem());
+            strm = row.strm() != null && Files.isRegularFile(MoviePilotStrmClient.strmPath(CONFIG, row.strm()))
+                    ? new EpisodeImportProbe.Strm(row.strm(), null)
+                    : EpisodeImportProbe.findStrm(CONFIG, ani, row.key().number());
         } catch (Exception e) {
-            return stageFailure(row, task, "无法读取 STRM 目录，请检查挂载和权限");
+            return stageFailure(row, task, "读取 STRM 目录失败 · " + failureDetail(e));
         }
-        if (row.archived() && row.strmAttempts() > 0) return generate(ani, row, task);
+        if (strm.relativePath() != null) return complete(ani, row, task, strm.relativePath());
+        if (strm.problem() != null) return stageFailure(row, task, strm.problem());
+
+        if (row.archived() || task != null && task.isCompleted()) {
+            return generate(ani, row.archived() ? row : recordArchive(row, task), task, null);
+        }
+        OpenList.EpisodeArchive archive;
         try {
-            var files = openList.archivedEpisodeFiles(row.savePath(),
-                    name -> EpisodeImportProbe.archiveMatches(name, ani, row.item()), task);
-            if (!files.isEmpty()) {
-                store.update(row.key(), old -> old.progress(Status.ARCHIVED, old.startedAt(), old.waitingSince(),
-                        false, old.manualRetry(), taskId(old, task), old.strm(), null).verifiedArchive());
-                return generate(ani, store.get(row.key()), task);
-            }
-            if (row.archived() || task != null && task.isCompleted()) {
-                return stageFailure(row, task, "云盘归档文件未通过核对，请检查目标目录");
-            }
+            archive = checkArchive(ani, row, task);
         } catch (Exception e) {
-            return stageFailure(row, task, "暂时无法核对 OpenList 归档，请检查云盘路径和连接");
+            return stageFailure(row, task, "读取 OpenList 归档目录失败 · " + failureDetail(e));
+        }
+        if (!archive.videos().isEmpty()) {
+            return generate(ani, recordArchive(row, task), task, archive);
         }
         if (row.status() == Status.DOWNLOADING && task == null && row.taskId() != null && !row.manualRetry()) {
             return fail(row, null, "下载任务已被删除，请核对文件后重试");
         }
         return download(ani, row, task);
+    }
+
+    private OpenList.EpisodeArchive checkArchive(Ani ani, Episode row, OpenListTaskStore.Task task) {
+        var archive = openList.checkEpisodeArchive(row.savePath(), name -> EpisodeImportProbe.archiveMatches(name, ani, row.item()), task);
+        if (task == null || !task.isCompleted()) return archive;
+        if (!archive.videos().isEmpty() && MoviePilotStrmClient.containsCloudDirectory(CONFIG, archive.path())) return archive;
+
+        String currentPath = downloadService.getDownloadPath(ani);
+        if (!MoviePilotStrmClient.containsCloudDirectory(CONFIG, currentPath)
+                || MoviePilotStrmClient.cloudPath(currentPath).equals(archive.path())) return archive;
+
+        // The saved path can be out of date after an already-verified video is moved or renamed.
+        var video = openList.findRelocatedEpisodeVideo(currentPath, name -> EpisodeImportProbe.episodeMatches(
+                FileUtil.mainName(name), row.key().season(), row.key().number()), task);
+        if (video.isEmpty()) return archive;
+        var found = video.get();
+        log.info("复用已归档视频 episode={} task={} directory={} file={}", row.item().getReName(), task.getId(),
+                found.getPath(), found.getName());
+        return new OpenList.EpisodeArchive(found.getPath(), List.of(found), null);
+    }
+
+    private Episode recordArchive(Episode row, OpenListTaskStore.Task task) {
+        return store.update(row.key(), old -> old.progress(Status.ARCHIVED, old.startedAt(), old.waitingSince(),
+                false, old.manualRetry(), taskId(old, task), old.strm(), null).verifiedArchive());
     }
 
     private boolean complete(Ani ani, Episode row, OpenListTaskStore.Task task, String strm) {
@@ -286,57 +319,113 @@ public class EpisodeImportService {
         });
         var request = generation.get(row.key());
         if (request != null && request.isDone()) {
-            if (requestFailed(request)) log.warn("STRM 已存在，MoviePilot 后台处理未完成，请检查插件日志: {}", row.item().getReName());
             generation.remove(row.key(), request);
         }
         updateSubscription(ani);
         return true;
     }
 
-    private boolean generate(Ani ani, Episode row, OpenListTaskStore.Task task) {
+    private boolean generate(Ani ani, Episode row, OpenListTaskStore.Task task, OpenList.EpisodeArchive archive) {
         long now = System.currentTimeMillis();
         FutureTask<Void> previous = generation.get(row.key());
         boolean expired = row.attemptStartedAt() > 0 && now - row.attemptStartedAt()
                 >= MoviePilotStrmClient.timeoutMinutes(CONFIG) * 60_000L;
-        boolean rejected = previous != null && requestFailed(previous);
-        if (row.strmAttempts() > 0 && row.status() == Status.GENERATING && !expired && !rejected) return false;
+        String requestError = requestFailure(previous);
+        if (row.status() == Status.GENERATING && !expired && requestError == null) return false;
         if (row.strmAttempts() > 0 && now - row.attemptStartedAt() < 5000) return false;
-        if (previous != null && !previous.isDone()) previous.cancel(true);
-        if (row.strmAttempts() >= MAX_ATTEMPTS) return fail(row, task, "STRM 生成失败或超时，已重试 3 次");
+        if (row.status() == Status.GENERATING) {
+            String reason = requestError == null ? "等待 STRM 文件超时 · " + CONFIG.getOpenListStrmRoot() + "/" + row.strm()
+                    : "MoviePilot 请求失败 · " + requestError;
+            if (previous != null && generation.remove(row.key(), previous) && !previous.isDone()) previous.cancel(true);
+            if (row.strmAttempts() >= MAX_ATTEMPTS) return fail(row, task, reason + " · 已重试 3 次");
+            if (requestError == null) logRetry(row, task, row.strmAttempts(), reason);
+            store.update(row.key(), old -> old.progress(Status.ARCHIVED, old.startedAt(), old.waitingSince(), false,
+                    old.manualRetry(), old.taskId(), old.strm(), reason + " · 等待重试"));
+        } else if (previous != null && generation.remove(row.key(), previous) && !previous.isDone()) {
+            previous.cancel(true);
+        }
         if (!TaskService.LOOP.get() && !row.manualRetry()) return false;
+        if (archive == null) {
+            try {
+                archive = checkArchive(ani, row, task);
+            } catch (Exception e) {
+                return stageFailure(row, task, "读取 OpenList 归档目录失败 · " + failureDetail(e));
+            }
+        }
+        if (archive.videos().isEmpty()) {
+            return stageFailure(row, task, "云盘归档核对失败 · " + archive.problem() + " · " + archive.path());
+        }
+        MoviePilotStrmClient.Plan plan;
         try {
-            var files = openList.archivedEpisodeFiles(row.savePath(),
-                    name -> EpisodeImportProbe.archiveMatches(name, ani, row.item()), task);
-            var plan = MoviePilotStrmClient.plan(CONFIG, files);
-            Episode attempt = store.update(row.key(), old -> old.generationAttempt(now, plan.strms().getFirst()));
-            Config snapshot = ObjectUtil.clone(CONFIG);
-            FutureTask<Void> request = new FutureTask<>(() -> { moviePilot.generate(snapshot, plan); return null; }) {
-                @Override protected void done() {
-                    Episode current = store.get(row.key());
-                    if (current != null && (completed(current) || current.status() == Status.FAILED)) {
-                        if (requestFailed(this) && !isCancelled()) log.warn("MoviePilot 后台处理未完成，请检查插件日志: {}", row.item().getReName());
-                        generation.remove(row.key(), this);
-                    }
-                }
-            };
-            generation.put(attempt.key(), request);
-            requests.execute(request);
-            return false;
+            plan = MoviePilotStrmClient.plan(CONFIG, archive.videos());
         } catch (Exception e) {
-            return stageFailure(row, task, "无法请求 MoviePilot，请检查接口配置和云盘文件路径");
+            return stageFailure(row, task, "准备 MoviePilot 请求失败 · " + failureDetail(e));
+        }
+
+        Config snapshot = new Config().setMoviePilotHost(CONFIG.getMoviePilotHost())
+                .setMoviePilotApiKey(CONFIG.getMoviePilotApiKey()).setOpenListImportTimeoutMinutes(CONFIG.getOpenListImportTimeoutMinutes());
+        Episode attempt = store.update(row.key(), old -> old.generationAttempt(System.currentTimeMillis(), plan.strms().getFirst()));
+        FutureTask<Void> request = new FutureTask<>(() -> {
+            moviePilot.generate(snapshot, plan);
+            return null;
+        }) {
+            @Override
+            protected void done() {
+                String failure = requestFailure(this);
+                if (failure != null) {
+                    log.warn("MoviePilot 请求失败 episode={} task={} attempt={}/{} reason={}",
+                            row.item().getReName(), taskId(row, task), attempt.strmAttempts(), MAX_ATTEMPTS, failure);
+                }
+                Episode current = store.get(row.key());
+                if (current != null && (completed(current) || current.status() == Status.FAILED)) {
+                    generation.remove(row.key(), this);
+                }
+            }
+        };
+        generation.put(attempt.key(), request);
+        try {
+            requests.execute(request);
+        } catch (RejectedExecutionException e) {
+            generation.remove(attempt.key(), request);
+            if (!requests.isShutdown()) throw e;
+            return false;
+        }
+        log.info("请求 MoviePilot 生成 STRM episode={} task={} attempt={}/{} pan_path={} strm={}",
+                row.item().getReName(), taskId(row, task), attempt.strmAttempts(), MAX_ATTEMPTS,
+                plan.files().getFirst().get("pan_path"), CONFIG.getOpenListStrmRoot() + "/" + attempt.strm());
+        return false;
+    }
+
+    private static String requestFailure(FutureTask<Void> request) {
+        if (request == null || !request.isDone()) return null;
+        try {
+            request.get();
+            return null;
+        } catch (ExecutionException e) {
+            return failureDetail(e.getCause());
+        } catch (CancellationException e) {
+            return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
         }
     }
 
-    private static boolean requestFailed(FutureTask<Void> request) {
-        if (!request.isDone()) return false;
-        try { request.get(); return false; }
-        catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
-        catch (Exception e) { return true; }
+    private static String failureDetail(Throwable error) {
+        String message = safeMessage(error.getMessage());
+        return message.isBlank() ? error.getClass().getSimpleName() : message;
+    }
+
+    private static String safeMessage(String text) {
+        return ExceptionUtils.safeServiceMessage(text, CONFIG.getMoviePilotApiKey(), CONFIG.getDownloadToolPassword());
     }
 
     private boolean download(Ani ani, Episode row, OpenListTaskStore.Task task) {
         if (!TaskService.LOOP.get() && !row.manualRetry()) return false;
         if (task == null && CONFIG.getDownloadCount() > 0 && openList.activeUnmanagedTasks() >= CONFIG.getDownloadCount()) return false;
+        if (task == null && !MoviePilotStrmClient.containsCloudDirectory(CONFIG, row.savePath())) {
+            return stageFailure(row, null, "下载路径配置不匹配 · " + MoviePilotStrmClient.outsideCloudRoot(CONFIG, row.savePath()));
+        }
         Episode attempt = row;
         if (row.status() != Status.DOWNLOADING || row.startedAt() == 0) {
             if (row.downloadAttempts() >= MAX_ATTEMPTS) return fail(row, task, "下载失败，已重试 3 次");
@@ -365,32 +454,46 @@ public class EpisodeImportService {
             return fail(attempt, task, "下载任务已被删除或取消，请核对文件后重试");
         } catch (Exception e) {
             if (Thread.currentThread().isInterrupted()) return false;
-            return downloadFailure(attempt, findTask(row, openList.episodeTasks(row.savePath())), "下载或归档失败，请检查 OpenList");
+            return downloadFailure(attempt, findTask(row, openList.episodeTasks(row.savePath())), "下载或归档失败 · " + failureDetail(e));
         }
     }
 
     private boolean downloadFailure(Episode row, OpenListTaskStore.Task task, String reason) {
+        reason = safeMessage(reason);
         if (row.downloadAttempts() >= MAX_ATTEMPTS) return fail(row, task, reason + " · 已重试 3 次");
+        logRetry(row, task, row.downloadAttempts(), reason);
+        String detail = reason + " · 等待重试";
         store.update(row.key(), old -> old.progress(Status.QUEUED, 0, old.waitingSince(), false,
-                old.manualRetry(), taskId(old, task), old.strm(), reason + " · 等待重试"));
+                old.manualRetry(), taskId(old, task), old.strm(), detail));
         return false;
     }
 
     private boolean stageFailure(Episode row, OpenListTaskStore.Task task, String reason) {
+        reason = safeMessage(reason);
         Episode attempt = store.update(row.key(), old -> old.archived()
                 ? old.generationAttempt(System.currentTimeMillis(), old.strm()) : old.downloadAttempt(System.currentTimeMillis()));
         if (!attempt.archived()) return downloadFailure(attempt, task, reason);
         if (attempt.strmAttempts() >= MAX_ATTEMPTS) return fail(attempt, task, reason + " · 已重试 3 次");
+        logRetry(attempt, task, attempt.strmAttempts(), reason);
+        String detail = reason + " · 等待重试";
         store.update(row.key(), old -> old.progress(Status.ARCHIVED, old.startedAt(), old.waitingSince(), false,
-                old.manualRetry(), taskId(old, task), old.strm(), reason + " · 等待重试"));
+                old.manualRetry(), taskId(old, task), old.strm(), detail));
         return false;
     }
 
     private boolean fail(Episode row, OpenListTaskStore.Task task, String reason) {
+        String detail = safeMessage(reason);
         store.update(row.key(), old -> notify(old.progress(Status.FAILED, old.startedAt(), old.waitingSince(),
-                        false, false, taskId(old, task), old.strm(), reason), "failed-" + old.turn(),
-                NotificationStatusEnum.ERROR, old.item().getReName() + " 处理失败 · " + reason));
+                        false, false, taskId(old, task), old.strm(), detail), "failed-" + old.turn(),
+                NotificationStatusEnum.ERROR, old.item().getReName() + " 处理失败 · " + detail));
+        log.error("OpenList 分集处理失败 episode={} task={} directory={} reason={}", row.item().getReName(),
+                taskId(row, task), task == null ? row.savePath() : task.getSavePath(), detail);
         return true;
+    }
+
+    private static void logRetry(Episode row, OpenListTaskStore.Task task, int attempt, String reason) {
+        log.warn("OpenList 分集等待重试 episode={} task={} directory={} attempt={}/{} reason={}", row.item().getReName(),
+                taskId(row, task), task == null ? row.savePath() : task.getSavePath(), attempt, MAX_ATTEMPTS, reason);
     }
 
     private void updateSubscription(Ani ani) {

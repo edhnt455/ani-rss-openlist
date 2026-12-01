@@ -1,9 +1,11 @@
 package ani.rss.service;
 
+import ani.rss.commons.ExceptionUtils;
 import ani.rss.commons.FileUtils;
 import ani.rss.commons.GsonStatic;
 import ani.rss.entity.Config;
 import ani.rss.entity.OpenListFileInfo;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import org.springframework.stereotype.Component;
 
@@ -13,6 +15,8 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.nio.channels.UnresolvedAddressException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -61,6 +65,20 @@ public class MoviePilotStrmClient {
         return target;
     }
 
+    static boolean containsCloudDirectory(Config config, String path) {
+        String root = cloudPath(config.getOpenListStrmCloudRoot());
+        try {
+            String directory = cloudPath(path);
+            return root.equals("/") || directory.equals(root) || directory.startsWith(root + "/");
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    static String outsideCloudRoot(Config config, String directory) {
+        return "目录「" + directory + "」不在 OpenList 媒体根目录「" + config.getOpenListStrmCloudRoot() + "」下";
+    }
+
     static Plan plan(Config config, List<OpenListFileInfo> files) {
         String sourceRoot = cloudPath(config.getOpenListStrmCloudRoot());
         String panRoot = cloudPath(config.getMoviePilotPanRoot());
@@ -72,7 +90,9 @@ public class MoviePilotStrmClient {
         for (var file : files) {
             if (!FileUtils.isVideoFormat(file.getName())) continue;
             String source = cloudPath(file.getPath() + "/" + file.getName());
-            if (!source.startsWith(prefix)) throw new IllegalArgumentException("下载目录不在配置的 OpenList 媒体根目录内");
+            if (!source.startsWith(prefix)) {
+                throw new IllegalArgumentException(outsideCloudRoot(config, file.getPath()));
+            }
             String relative = source.substring(prefix.length());
             String target = relative.substring(0, relative.lastIndexOf('.') + 1) + "strm";
             strmPath(config, target);
@@ -83,7 +103,9 @@ public class MoviePilotStrmClient {
                     "scrape_metadata", true, "media_server_refresh", true));
         }
         if (payload.isEmpty()) throw new IllegalArgumentException("未找到已核验的视频文件");
-        if (payload.size() != 1) throw new IllegalArgumentException("本集对应多个视频文件，请检查文件匹配或使用合集下载");
+        if (payload.size() != 1) {
+            throw new IllegalArgumentException("本集对应多个视频文件 · " + String.join("、", targets.stream().limit(3).toList()));
+        }
         return new Plan(List.copyOf(payload), List.copyOf(targets));
     }
 
@@ -127,13 +149,42 @@ public class MoviePilotStrmClient {
                 .timeout(Duration.ofMinutes(timeoutMinutes(config))).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(GsonStatic.toJson(Map.of("data", plan.files())))).build();
         JsonObject body = send(request);
-        JsonObject data = body.getAsJsonObject("data");
-        if (!body.has("code") || body.get("code").getAsInt() != 10200 || data == null
-                || !data.has("fail_count") || data.get("fail_count").getAsInt() != 0
-                || !data.has("success_count") || data.get("success_count").getAsInt() != plan.files().size()
-                || data.has("fail") && !data.getAsJsonArray("fail").isEmpty()) {
-            throw new IllegalStateException("MoviePilot 未能完整生成本集 STRM，请检查插件日志");
+        Integer code = integer(body.get("code"));
+        if (code == null) throw new IllegalStateException("MoviePilot API 响应缺少有效的业务码");
+        JsonObject data = object(body.get("data"));
+        JsonElement failures = data.get("fail");
+        var successCount = integer(data.get("success_count"));
+        var failCount = integer(data.get("fail_count"));
+        if (code == 10200 && Integer.valueOf(plan.files().size()).equals(successCount) && Integer.valueOf(0).equals(failCount)
+                && (failures == null || failures.isJsonArray() && failures.getAsJsonArray().isEmpty())) return;
+
+        JsonObject firstFailure = failures != null && failures.isJsonArray() && !failures.getAsJsonArray().isEmpty()
+                ? object(failures.getAsJsonArray().get(0)) : new JsonObject();
+        Integer fileCode = integer(firstFailure.get("code"));
+        String reason = message(firstFailure.get("reason"), config);
+        if (reason.isEmpty()) reason = message(body.get("msg"), config);
+        String detail = "MoviePilot 业务码 " + code;
+        if (fileCode != null) detail += "，文件错误码 " + fileCode;
+        if (successCount != null && failCount != null) detail += "（成功 " + successCount + "，失败 " + failCount + "）";
+        throw new IllegalStateException(reason.isEmpty() ? detail : detail + " · " + reason);
+    }
+
+    private static JsonObject object(JsonElement value) {
+        return value != null && value.isJsonObject() ? value.getAsJsonObject() : new JsonObject();
+    }
+
+    private static Integer integer(JsonElement value) {
+        if (value == null || !value.isJsonPrimitive()) return null;
+        try {
+            return Integer.valueOf(value.getAsString());
+        } catch (NumberFormatException e) {
+            return null;
         }
+    }
+
+    private static String message(JsonElement value, Config config) {
+        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) return "";
+        return ExceptionUtils.safeServiceMessage(value.getAsString(), config.getMoviePilotApiKey());
     }
 
     private JsonObject send(HttpRequest request) {
@@ -148,9 +199,15 @@ public class MoviePilotStrmClient {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("MoviePilot 请求已中断");
+        } catch (HttpTimeoutException e) {
+            throw new IllegalStateException("MoviePilot 连接或响应超时（" + e.getClass().getSimpleName() + "）");
         } catch (IOException e) {
             // Never expose a request URI: its query contains the MoviePilot API key.
-            throw new IllegalStateException("无法连接 MoviePilot 或请求超时，请检查地址、密钥和插件日志");
+            Throwable cause = e;
+            while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
+            String reason = cause instanceof UnresolvedAddressException || cause instanceof java.net.UnknownHostException
+                    ? "无法解析 MoviePilot 地址" : "MoviePilot 网络请求失败";
+            throw new IllegalStateException(reason + "（" + cause.getClass().getSimpleName() + "）");
         } catch (com.google.gson.JsonParseException | IllegalArgumentException e) {
             throw new IllegalStateException("MoviePilot API 响应格式无效");
         }

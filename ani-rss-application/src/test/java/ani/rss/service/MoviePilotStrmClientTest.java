@@ -80,8 +80,16 @@ class MoviePilotStrmClientTest {
     @Test
     void partialSuccessAndInvalidBusinessResponseAreNotTreatedAsComplete() {
         var plan = plan();
-        response.set("{\"code\":10200,\"data\":{\"success_count\":1,\"fail_count\":1,\"fail\":[{}]}}");
-        assertThrows(IllegalStateException.class, () -> client.generate(config, plan));
+        response.set("""
+                {"code":10200,"data":{"success_count":0,"fail_count":1,
+                "fail":[{"code":10602,"reason":"115 文件不存在。https://example.test/path?apikey=another-secret， test-key+&?#"}]}}
+                """);
+        var failure = assertThrows(IllegalStateException.class, () -> client.generate(config, plan));
+        assertTrue(failure.getMessage().contains("10200"));
+        assertTrue(failure.getMessage().contains("10602"));
+        assertTrue(failure.getMessage().contains("115 文件不存在"));
+        assertFalse(failure.getMessage().contains(config.getMoviePilotApiKey()));
+        assertFalse(failure.getMessage().contains("another-secret"));
         response.set("{\"code\":10400,\"data\":{\"success_count\":0,\"fail_count\":0}}");
         assertThrows(IllegalStateException.class, () -> client.generate(config, plan));
         response.set("{\"code\":10200,\"data\":{\"success_count\":0,\"fail_count\":0}}");
