@@ -36,7 +36,7 @@
 
 **下载任务清理：** WebUI 的“下载”页支持逐个“删除任务”；“失败”标签页可一键“清理失败任务”。这些操作只删除任务和记录，保留已下载文件及暂存目录，不会删除订阅或种子缓存。OpenList 后台已不存在的历史失败任务也可清理，无需手工修改 `openlist-tasks.json`。后台状态查询或删除失败时保留记录并提示重试；批量清理会跳过已恢复的任务。持续启用的订阅仍可能按原有规则发起后续下载。
 
-推送到 `main` 或手动运行 `openlist-check` 时，工作流先跑 OpenList 相关测试，再执行 `mvn package -DskipTests` 确认能编译打包。两步都通过后，把标签 `release-v<版本>` 指到这次提交。版本 `3.2.63` 对应 `release-v3.2.63`，阿里云 ACR 据此构建 `registry.cn-hangzhou.aliyuncs.com/skyhook-image/ani-rss-openlist:3.2.63`。Pull Request 只做测试和编译检查。规则见 [Docker 镜像说明](docker/README.md)。
+推送到 `main` 或手动运行 `openlist-check` 时，工作流先跑 OpenList 相关测试，再执行 `mvn package -DskipTests` 确认能编译打包。两步都通过后，推送 `release-v<版本>`。这个版本已经发布过时，补丁号加一并提交新版本，再推送新标签；已有标签不移动。当前版本 `3.2.64` 对应 `release-v3.2.64` 和 `registry.cn-hangzhou.aliyuncs.com/skyhook-image/ani-rss-openlist:3.2.64`。Pull Request 只做测试和编译检查。规则见 [Docker 镜像说明](docker/README.md)。
 
 **上游自动同步已关闭。** 不再定时跟随上游、自动创建同步 PR 或自动合并。仅在仓库所有者明确要求时手动获取选定的上游正式版本，优先保留 OpenList 功能，修复冲突并验证合集等回归后再合并。云端维护定时任务也已暂停，不会因空轮询消耗 Codex 额度。
 

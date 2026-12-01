@@ -29,7 +29,7 @@ ACR 使用仓库根目录的 `Dockerfile`。它在镜像内执行 `mvn package -
 
 ## 每次发布如何触发
 
-`main` 上的推送，或在 Actions 里手动运行 `openlist-check`，会先跑 OpenList 测试，再执行 `mvn package -DskipTests`。都通过后，工作流把 `release-v<pom 版本>` 移到这次提交。版本 `3.2.63` 生成标签 `release-v3.2.63` 和镜像 `registry.cn-hangzhou.aliyuncs.com/skyhook-image/ani-rss-openlist:3.2.63`。
+`main` 上的推送，或在 Actions 里手动运行 `openlist-check`，会先跑 OpenList 测试，再执行 `mvn package -DskipTests`。都通过后，工作流推送 `release-v<pom 版本>`。该标签已经指向其他提交时，把补丁号加一，提交 `pom.xml` 里的新版本，再推送新标签。已发布标签保持不动。版本 `3.2.64` 生成标签 `release-v3.2.64` 和镜像 `registry.cn-hangzhou.aliyuncs.com/skyhook-image/ani-rss-openlist:3.2.64`。
 
 Pull Request 不推标签。`main` 已经前进到更新的提交时，这次运行也不推标签。同一提交再次通过时，标签不变，ACR 不会因此重跑；需要重跑时在控制台对该规则点「立即构建」。
 

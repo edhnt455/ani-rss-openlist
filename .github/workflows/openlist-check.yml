@@ -42,16 +42,45 @@ jobs:
           version=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout -f pom.xml)
           acr_tag="release-v${version}"
           existing_sha=$(git ls-remote --tags origin "refs/tags/${acr_tag}" | awk 'NR == 1 {print $1}')
-          if [ "$existing_sha" = "$GITHUB_SHA" ]; then
+          release_sha="$GITHUB_SHA"
+          if [ -n "$existing_sha" ] && [ "$existing_sha" != "$GITHUB_SHA" ]; then
+            if ! [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+              echo "::error::Cannot increment version ${version}"
+              exit 1
+            fi
+            old_version="$version"
+            version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
+            acr_tag="release-v${version}"
+            OLD_VERSION="$old_version" NEW_VERSION="$version" python3 -c '
+import os, pathlib, re
+old = os.environ["OLD_VERSION"]
+new = os.environ["NEW_VERSION"]
+pattern = re.compile(r"(<artifactId>ani-rss</artifactId>\s*<version>)" + re.escape(old) + r"(</version>)")
+for name in ("pom.xml", "ani-rss-application/pom.xml", "ani-rss-ui/pom.xml"):
+    path = pathlib.Path(name)
+    text = path.read_text()
+    updated, count = pattern.subn("\\g<1>" + new + "\\2", text, count=1)
+    if count != 1:
+        raise SystemExit("did not update version in " + name)
+    path.write_text(updated)
+'
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add pom.xml ani-rss-application/pom.xml ani-rss-ui/pom.xml
+            git commit -m "build: 发布 ${version}"
+            git push origin HEAD:main
+            release_sha=$(git rev-parse HEAD)
+            existing_sha=$(git ls-remote --tags origin "refs/tags/${acr_tag}" | awk 'NR == 1 {print $1}')
+          fi
+          if [ "$existing_sha" = "$release_sha" ]; then
             echo "ACR tag ${acr_tag} already points at this commit"
             exit 0
           fi
           if [ -n "$existing_sha" ]; then
-            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${acr_tag}" \
-              -f sha="$GITHUB_SHA" -F force=true
-          else
-            gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
-              -f ref="refs/tags/${acr_tag}" \
-              -f sha="$GITHUB_SHA"
+            echo "::error::Tag ${acr_tag} already points to ${existing_sha}"
+            exit 1
           fi
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f ref="refs/tags/${acr_tag}" \
+            -f sha="$release_sha"
           echo "Pushed ${acr_tag} to trigger Aliyun ACR"
