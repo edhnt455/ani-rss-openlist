@@ -265,6 +265,16 @@ public class OpenList implements BaseDownload {
         }
     }
 
+    public List<OpenListFileInfo> archivedEpisodeFiles(String savePath, Predicate<String> matches,
+                                                     OpenListTaskStore.Task task) {
+        if (!hasArchivedEpisode(savePath, matches, task)) return List.of();
+        String path = task == null ? savePath : task.getSavePath();
+        return cloudFiles(path).stream().filter(file -> Boolean.FALSE.equals(file.getIsDir()))
+                .filter(file -> task != null && !task.getFiles().isEmpty()
+                        ? task.getFiles().contains(file.getName()) : matches.test(file.getName()))
+                .peek(file -> file.setPath(path)).toList();
+    }
+
     private static String cloudPath(String path) {
         return ReUtil.replaceAll(path.replace('\\', '/'), "^[A-Za-z]:", "").replaceFirst("(?<=.)/+$", "");
     }
@@ -299,8 +309,9 @@ public class OpenList implements BaseDownload {
                     try {
                         var remote = openListUtil.taskInfo(tid);
                         taskStore.resetEpisodeRetry(tid);
-                        if (remote.isPresent() && remote.get().getState() == OpenListTaskInfo.State.Canceled) {
-                            Assert.isTrue(retryDownload(tid), "OpenList 重试已取消的任务失败: {}", tid);
+                        if (remote.isPresent() && List.of(OpenListTaskInfo.State.Canceled, OpenListTaskInfo.State.Error,
+                                OpenListTaskInfo.State.Failing, OpenListTaskInfo.State.Failed).contains(remote.get().getState())) {
+                            Assert.isTrue(retryDownload(tid), "OpenList 重试失败任务失败: {}", tid);
                         }
                     } catch (OpenListUtil.TaskMissingException e) {
                         var task = taskStore.get(tid);
@@ -364,7 +375,8 @@ public class OpenList implements BaseDownload {
                     ThreadUtil.sleep(2000);
                     continue;
                 }
-                Long openListDownloadRetryNumber = CONFIG.getOpenListDownloadRetryNumber();
+                // Managed subscriptions persist and bound retries in EpisodeImportService.
+                Long openListDownloadRetryNumber = managed ? 0L : CONFIG.getOpenListDownloadRetryNumber();
 
                 if (System.currentTimeMillis() >= deadline) {
                     // 超过下载超时限制

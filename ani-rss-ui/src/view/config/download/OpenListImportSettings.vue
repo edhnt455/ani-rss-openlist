@@ -1,100 +1,62 @@
 <template>
   <section class="settings-section">
-    <div class="settings-section-heading"><h3>Emby 入库跟踪</h3></div>
-    <SettingsItem label="逐集处理">
+    <div class="settings-section-heading"><h3>STRM 自动生成</h3></div>
+    <SettingsItem label="订阅自动处理">
       <el-switch v-model="config.openListImportEnabled"/>
-      <el-text size="small" type="info">当前集入库后开始下一集</el-text>
+      <el-text size="small" type="info">订阅共用一个队列，各番轮流处理一集，STRM 文件出现后开始下一任务。</el-text>
     </SettingsItem>
     <template v-if="config.openListImportEnabled">
-      <SettingsItem label="Ani-RSS 的 STRM 目录">
-        <el-input v-model.trim="config.openListStrmRoot" placeholder="/strm"/>
-        <el-text size="small" type="info">将 MoviePilot 的 STRM 输出目录只读挂载到 Ani-RSS</el-text>
+      <SettingsItem label="MoviePilot 地址">
+        <el-input v-model.trim="config.moviePilotHost" placeholder="http://moviepilot:3001"/>
       </SettingsItem>
-      <SettingsItem label="Emby 的 STRM 目录">
-        <el-input v-model.trim="config.embyImportStrmRoot" placeholder="/media/strm"/>
-        <el-text size="small" type="info">填写 Emby 容器内同一目录的位置</el-text>
+      <SettingsItem label="MoviePilot API Key">
+        <el-input v-model.trim="config.moviePilotApiKey" show-password autocomplete="new-password"/>
       </SettingsItem>
-      <SettingsItem label="Emby 地址">
-        <el-input v-model.trim="config.embyImportHost" placeholder="http://emby:8096"/>
+      <SettingsItem label="OpenList 媒体根目录">
+        <el-input v-model.trim="config.openListStrmCloudRoot" placeholder="/115/Media/Animation/Link"/>
+        <el-text size="small" type="info">下载模板应位于此目录下，例如此目录 + /${title}/Season ${season}。</el-text>
       </SettingsItem>
-      <SettingsItem label="Emby API 密钥">
-        <el-input v-model.trim="config.embyImportApiKey" show-password autocomplete="new-password"/>
+      <SettingsItem label="115 媒体根目录">
+        <el-input v-model.trim="config.moviePilotPanRoot" placeholder="/Media/Animation/Link"/>
+        <el-text size="small" type="info">填写上面目录在 115 网盘中的实际路径。</el-text>
       </SettingsItem>
-      <SettingsItem label="动漫媒体库">
-        <div class="import-settings-row">
-          <el-select v-model="config.embyImportLibraryId" placeholder="读取后选择" style="min-width: 150px">
-            <el-option v-for="library in libraryOptions" :key="library.id" :label="library.name" :value="library.id"/>
-          </el-select>
-          <el-button :loading="loading" @click="test">测试并读取媒体库</el-button>
-        </div>
+      <SettingsItem label="STRM 输出目录">
+        <el-input v-model.trim="config.openListStrmRoot" placeholder="/volume4/Media/Animation/Strm"/>
+        <el-text size="small" type="info">MP 和 Ani-RSS 使用同一个绝对路径，将 /volume4/Media:/volume4/Media 挂载到两个容器。</el-text>
       </SettingsItem>
-      <SettingsItem label="入库超时">
-        <el-input-number v-model="config.openListImportTimeoutMinutes" :min="1" :precision="0">
+      <SettingsItem label="STRM 单次等待超时">
+        <el-input-number v-model="config.openListImportTimeoutMinutes" :min="1" :max="1440" :precision="0">
           <template #suffix>分钟</template>
         </el-input-number>
+        <el-text size="small" type="info">失败或超时自动重试 3 次，仍失败则继续其他任务，可在分集管理重试。</el-text>
       </SettingsItem>
-      <SettingsItem label="Webhook 密钥（可选）">
-        <div class="import-settings-row">
-          <el-input v-model.trim="config.embyImportWebhookToken" show-password autocomplete="new-password"/>
-          <el-button @click="generate">生成</el-button>
-        </div>
-        <el-input v-if="config.embyImportWebhookToken" :model-value="webhookUrl" readonly
-                  aria-label="Emby Webhook 回调地址"/>
-        <el-text size="small" type="info">在 Emby 中选择「新媒体已添加」。默认也会每分钟核对。</el-text>
+      <SettingsItem label="连接检查">
+        <el-button :loading="loading" @click="test">测试 MoviePilot 与目录</el-button>
+        <el-text size="small" type="info">MP 需要启用 P115StrmHelper 并登录 115。刮削和 Emby 刷新使用插件中的媒体服务器设置，在后台继续执行。</el-text>
       </SettingsItem>
     </template>
   </section>
 </template>
 
 <script setup>
-import {computed, ref} from "vue";
+import {ref} from "vue";
 import {ElMessage} from "element-plus";
 import SettingsItem from "@/view/custom/SettingsItem.vue";
 import {testOpenListImport} from "@/js/http.js";
 
 const {config} = defineProps({config: {type: Object, required: true}})
-const libraries = ref([])
 const loading = ref(false)
-const libraryOptions = computed(() => {
-  const id = config.embyImportLibraryId
-  return id && !libraries.value.some(library => library.id === id)
-      ? [{id, name: id}, ...libraries.value] : libraries.value
-})
-const webhookUrl = computed(() => new URL(
-    'api/openList/import/webhook?token=' + encodeURIComponent(config.embyImportWebhookToken),
-    window.location.href).href)
 
 async function test() {
   loading.value = true
   try {
-    const {openListStrmRoot, embyImportHost, embyImportApiKey} = config
-    const res = await testOpenListImport({openListStrmRoot, embyImportHost, embyImportApiKey})
-    libraries.value = res.data
-    if (libraries.value.length) ElMessage.success('STRM 目录可读取，已获取 Emby 媒体库')
-    else ElMessage.warning('Emby 未返回媒体库，请检查服务端设置')
+    const {openListStrmRoot, moviePilotHost, moviePilotApiKey, openListStrmCloudRoot, moviePilotPanRoot} = config
+    await testOpenListImport({openListStrmRoot, moviePilotHost, moviePilotApiKey, openListStrmCloudRoot, moviePilotPanRoot})
+    ElMessage.success('STRM 目录可读取，MoviePilot 插件已启用且 115 客户端已初始化')
   } catch {
     // The API client shows the error message.
   } finally {
     loading.value = false
   }
 }
-
-function generate() {
-  config.embyImportWebhookToken = Array.from(crypto.getRandomValues(new Uint8Array(24)),
-      byte => byte.toString(16).padStart(2, '0')).join('')
-}
 </script>
-
-<style scoped>
-.import-settings-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  width: 100%;
-}
-.import-settings-row :deep(.el-input),
-.import-settings-row :deep(.el-select) {
-  flex: 1;
-  width: auto;
-}
-</style>

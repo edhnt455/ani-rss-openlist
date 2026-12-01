@@ -48,6 +48,11 @@ public class TorrentUtil {
         return ani.rss.service.DownloadTaskDeletion.delete(DOWNLOAD, ids, failedOnly);
     }
 
+    public static ani.rss.service.DownloadTaskDeletion.Outcome deleteTasks(List<String> ids, boolean failedOnly,
+            java.util.function.Consumer<TorrentsInfo> describe) {
+        return ani.rss.service.DownloadTaskDeletion.delete(DOWNLOAD, ids, failedOnly, describe);
+    }
+
     /**
      * 获取种子存放文件夹
      *

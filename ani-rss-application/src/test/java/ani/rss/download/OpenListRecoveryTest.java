@@ -65,6 +65,20 @@ class OpenListRecoveryTest {
     }
 
     @Test
+    void managedRetryRestartsFailedProviderWithoutResubmittingMagnet() {
+        var store = store(List.of(entry("01.mkv", "E01.mkv", 100)));
+        when(api.findFiles("/anime/.stage")).thenReturn(List.of());
+        when(api.fsListChecked("/anime", true)).thenReturn(List.of());
+        when(api.taskRetry("task")).thenReturn(true);
+        var downloader = downloader(store);
+        assertFalse(downloader.downloadEpisode(new Ani(), new Item().setReName("E01"), "/anime",
+                null, "task", true, System.currentTimeMillis() + 60_000));
+        verify(api).taskRetry("task");
+        verify(api, never()).fsAddOfflineDownload(anyString(), anyString(), anyString());
+        assertTrue(store.get("task").isManagedEpisode());
+    }
+
+    @Test
     void manualEpisodeRetryArchivesCompleteStagingFilesBeforeRetryingTheProvider() {
         var store = store(List.of(entry("01.mkv", "E01.mkv", 100)));
         stageComplete();

@@ -139,13 +139,17 @@ public class NotificationUtil {
                     .sorted(Comparator.comparingLong(NotificationConfig::getSort)).toList()) {
                 int ordinal = index++;
                 if (!Boolean.TRUE.equals(source.getEnable()) || source.getStatusList() == null
-                        || !(source.getStatusList().contains(status) || status == NotificationStatusEnum.EMBY_IMPORTED
-                        && source.getStatusList().contains(NotificationStatusEnum.DOWNLOAD_END))
+                        || !(source.getStatusList().contains(status)
+                        || (status == NotificationStatusEnum.EMBY_IMPORTED || status == NotificationStatusEnum.STRM_GENERATED)
+                        && source.getStatusList().contains(NotificationStatusEnum.DOWNLOAD_END)
+                        || status == NotificationStatusEnum.STRM_GENERATED
+                        && source.getStatusList().contains(NotificationStatusEnum.EMBY_IMPORTED))
                         || source.getNotificationType() == null || !NOTIFICATION_MAP.containsKey(source.getNotificationType())) continue;
                 var type = source.getNotificationType();
-                if ((ani.getCollectionDownloadPath() != null || status == NotificationStatusEnum.EMBY_IMPORTED)
+                boolean strm = status == NotificationStatusEnum.EMBY_IMPORTED || status == NotificationStatusEnum.STRM_GENERATED;
+                if ((ani.getCollectionDownloadPath() != null || strm)
                         && (type == NotificationTypeEnum.FILE_MOVE || type == NotificationTypeEnum.OPEN_LIST_UPLOAD)
-                        || status == NotificationStatusEnum.EMBY_IMPORTED && type == NotificationTypeEnum.EMBY_REFRESH) {
+                        || strm && type == NotificationTypeEnum.EMBY_REFRESH) {
                     continue;
                 }
                 var snapshot = cn.hutool.core.util.ObjectUtil.clone(source);

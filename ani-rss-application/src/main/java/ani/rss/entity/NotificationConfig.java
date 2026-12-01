@@ -181,9 +181,9 @@ public class NotificationConfig implements Serializable {
     @Schema(description = "Emby 地址")
     private String embyHost;
     /**
-     * emby api密钥
+     * 兼容旧配置和未保存的测试请求；持久化配置使用共用密钥
      */
-    @Schema(description = "Emby API 密钥")
+    @Schema(description = "Emby API 密钥，仅用于旧配置迁移和测试请求")
     private String embyApiKey;
     /**
      * emby扫描媒体库

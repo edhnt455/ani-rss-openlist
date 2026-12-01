@@ -5,6 +5,7 @@ import ani.rss.commons.URLUtils;
 import ani.rss.config.DefaultConfigFactory;
 import ani.rss.entity.Config;
 import ani.rss.entity.NotificationConfig;
+import ani.rss.enums.NotificationTypeEnum;
 import ani.rss.handle.JsonReader;
 import ani.rss.handle.JsonWriter;
 import ani.rss.util.basic.LogUtil;
@@ -110,6 +111,9 @@ public class ConfigUtil {
      * @param config 设置
      */
     public static void format(Config config) {
+        if ("/strm".equals(config.getOpenListStrmRoot())) {
+            config.setOpenListStrmRoot("/volume4/Media/Animation/Strm");
+        }
         formatPath(config);
         formatUrl(config);
 
@@ -128,7 +132,15 @@ public class ConfigUtil {
 
         for (NotificationConfig notificationConfig : notificationConfigList) {
             BeanUtil.copyProperties(newNotificationConfig, notificationConfig, copyOptions);
+            // 旧通知密钥只迁移一次，之后仅保存共用密钥。
+            if (notificationConfig.getNotificationType() == NotificationTypeEnum.EMBY_REFRESH) {
+                if (StrUtil.isBlank(config.getEmbyImportApiKey())) {
+                    config.setEmbyImportApiKey(notificationConfig.getEmbyApiKey());
+                }
+                notificationConfig.setEmbyApiKey(null);
+            }
         }
+        config.setEmbyImportApiKey(StrUtil.trimToEmpty(config.getEmbyImportApiKey()));
     }
 
     /**

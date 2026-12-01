@@ -17,7 +17,7 @@
         <el-checkbox-group v-model:model-value="notificationConfig['statusList']">
           <el-checkbox label="开始下载" value="DOWNLOAD_START"/>
           <el-checkbox label="下载完成" value="DOWNLOAD_END"/>
-          <el-checkbox label="Emby 已入库" value="EMBY_IMPORTED"/>
+          <el-checkbox label="STRM 已生成" value="EMBY_IMPORTED"/>
           <el-checkbox label="缺集" value="OMIT"/>
           <el-checkbox label="错误" value="ERROR"/>
           <el-checkbox label="订阅完结" value="COMPLETED"/>
@@ -114,7 +114,6 @@ let notificationConfig = ref({
   "astrBotUmo": "",
   "astrBotImage": true,
   "embyRefresh": false,
-  "embyApiKey": "",
   "embyRefreshViewIds": [],
   "embyDelayed": 0,
   "statusList": [
@@ -131,6 +130,9 @@ const messageTest = () => {
 
   let config = JSON.parse(JSON.stringify(notificationConfig.value))
   config.embyDelayed = 0
+  if (config.notificationType === 'EMBY_REFRESH') {
+    config.embyApiKey = props.config.embyImportApiKey ?? ''
+  }
 
   testNotification(config)
       .then(res => {

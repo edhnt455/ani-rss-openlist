@@ -151,8 +151,9 @@ const deleting = ref(false)
 let listRequest = 0
 
 const completedInfos = computed(() => torrentsInfos.value.filter(isCompleted))
-const failedInfos = computed(() => torrentsInfos.value.filter(item => item.state === 'error'))
-const downloadingInfos = computed(() => torrentsInfos.value.filter(item => !isCompleted(item) && item.state !== 'error'))
+const isFailed = item => item.state === 'error' || item.episodeImportStatus === 'FAILED'
+const failedInfos = computed(() => torrentsInfos.value.filter(isFailed))
+const downloadingInfos = computed(() => torrentsInfos.value.filter(item => !isCompleted(item) && !isFailed(item)))
 const activeTorrentsInfos = computed(() => activeTab.value === 'completed' ? completedInfos.value
     : activeTab.value === 'failed' ? failedInfos.value : downloadingInfos.value)
 const emptyDescription = computed(() => activeTab.value === 'completed' ? '当前无已完成任务'
@@ -160,14 +161,17 @@ const emptyDescription = computed(() => activeTab.value === 'completed' ? '当�
 const currentSortLabel = computed(() => sortTypeList.find(item => item.value === sortType.value)?.label || '名称')
 
 const isCompleted = item => {
+  if (item.openList && item.episodeImportStatus) return ['STRM_READY', 'IMPORTED'].includes(item.episodeImportStatus)
   return item.state === 'stoppedUP'
 }
 
 const downloadStatus = item => {
-  if (!item.openList || !isCompleted(item)) return item.state
-  if (item.episodeImportStatus === 'IMPORTED') return 'Emby 已入库'
-  if (item.episodeImportStatus === 'STRM_READY') return 'STRM 已生成 · 等待 Emby'
+  if (!item.openList) return item.state
+  if (['IMPORTED', 'STRM_READY'].includes(item.episodeImportStatus)) return 'STRM 已生成'
+  if (item.episodeImportStatus === 'FAILED') return '处理失败'
+  if (item.episodeImportStatus === 'GENERATING') return '生成 STRM 中'
   if (item.episodeImportStatus === 'ARCHIVED') return '云盘已归档 · 等待 STRM'
+  if (!isCompleted(item)) return item.state
   return '云盘已归档'
 }
 

@@ -4,7 +4,6 @@ import ani.rss.annotation.Auth;
 import ani.rss.commons.GsonStatic;
 import ani.rss.entity.Ani;
 import ani.rss.entity.Config;
-import ani.rss.entity.EmbyViews;
 import ani.rss.entity.web.Result;
 import ani.rss.service.EpisodeImportService;
 import ani.rss.util.other.AniUtil;
@@ -21,7 +20,6 @@ import org.springframework.web.bind.annotation.RestController;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.List;
 import java.util.Objects;
 
 @RestController
@@ -49,8 +47,9 @@ public class EpisodeImportController {
 
     @Auth
     @PostMapping("/openList/import/test")
-    public Result<List<EmbyViews>> test(@RequestBody Config config) {
-        return Result.success(service.test(config));
+    public Result<Void> test(@RequestBody Config config) {
+        service.test(config);
+        return Result.success();
     }
 
     @PostMapping("/openList/import/webhook")

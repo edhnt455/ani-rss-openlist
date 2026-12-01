@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -15,8 +16,14 @@ public class DownloadTaskDeletion {
     public record Outcome(List<String> deleted, List<String> failed) {}
 
     public static Outcome delete(BaseDownload downloader, List<String> ids, boolean failedOnly) {
+        return delete(downloader, ids, failedOnly, task -> {});
+    }
+
+    public static Outcome delete(BaseDownload downloader, List<String> ids, boolean failedOnly,
+                                 Consumer<TorrentsInfo> describe) {
         synchronized (downloader) {
             var tasks = downloader.getTorrentsInfos().stream()
+                    .peek(describe)
                     .collect(Collectors.toMap(DownloadTaskDeletion::taskKey, Function.identity(), (first, second) -> first));
             List<String> deleted = new ArrayList<>();
             List<String> failed = new ArrayList<>();

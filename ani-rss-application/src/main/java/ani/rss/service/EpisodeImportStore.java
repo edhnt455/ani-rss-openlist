@@ -15,7 +15,11 @@ import java.util.function.Function;
 
 final class EpisodeImportStore {
     static final String FILE = "openlist-episodes.json";
-    enum Status { QUEUED, DOWNLOADING, ARCHIVED, STRM_READY, VERIFYING, IMPORTED, FAILED }
+    enum Status { QUEUED, DOWNLOADING, ARCHIVED, GENERATING, STRM_READY, VERIFYING, IMPORTED, FAILED }
+
+    static boolean completed(Episode row) {
+        return row.status() == Status.STRM_READY || row.status() == Status.IMPORTED;
+    }
 
     record Key(String subscription, int season, double number) {}
 
@@ -23,16 +27,20 @@ final class EpisodeImportStore {
 
     record Episode(Key key, Item item, String savePath, Status status, long startedAt, long waitingSince,
                    boolean archived, boolean overdue, boolean manualRetry, String taskId, String strm, String detail,
-                   List<Notice> notices) {
+                   List<Notice> notices, int downloadAttempts, int strmAttempts, long attemptStartedAt, long turn) {
+        Episode {
+            notices = notices == null ? List.of() : List.copyOf(notices);
+        }
+
         Episode progress(Status status, long startedAt, long waitingSince, boolean overdue,
                          boolean manualRetry, String taskId, String strm, String detail) {
             return new Episode(key, item, savePath, status, startedAt, waitingSince, archived, overdue,
-                    manualRetry, taskId, strm, detail, notices);
+                    manualRetry, taskId, strm, detail, notices, downloadAttempts, strmAttempts, attemptStartedAt, turn);
         }
 
         Episode verifiedArchive() {
             return new Episode(key, item, savePath, status, startedAt, waitingSince, true, overdue,
-                    manualRetry, taskId, strm, detail, notices);
+                    manualRetry, taskId, strm, detail, notices, downloadAttempts, strmAttempts, attemptStartedAt, turn);
         }
 
         Episode notice(Notice notice) {
@@ -43,7 +51,28 @@ final class EpisodeImportStore {
 
         Episode withNotices(List<Notice> pending) {
             return new Episode(key, item, savePath, status, startedAt, waitingSince, archived, overdue,
-                    manualRetry, taskId, strm, detail, pending);
+                    manualRetry, taskId, strm, detail, pending, downloadAttempts, strmAttempts, attemptStartedAt, turn);
+        }
+
+        Episode withTurn(long value) {
+            return new Episode(key, item, savePath, status, startedAt, waitingSince, archived, overdue,
+                    manualRetry, taskId, strm, detail, notices, downloadAttempts, strmAttempts, attemptStartedAt, value);
+        }
+
+        Episode downloadAttempt(long now) {
+            return new Episode(key, item, savePath, Status.DOWNLOADING, now, waitingSince, archived, false,
+                    manualRetry, taskId, strm, null, notices, downloadAttempts + 1, strmAttempts, attemptStartedAt, turn);
+        }
+
+        Episode generationAttempt(long now, String expected) {
+            return new Episode(key, item, savePath, Status.GENERATING, startedAt,
+                    waitingSince > 0 ? waitingSince : now, true, false, manualRetry, taskId, expected,
+                    "等待 MoviePilot 生成 STRM（第 " + (strmAttempts + 1) + "/4 次）", notices, downloadAttempts, strmAttempts + 1, now, turn);
+        }
+
+        Episode retry() {
+            return new Episode(key, item, savePath, archived ? Status.ARCHIVED : Status.QUEUED, 0, 0,
+                    archived, false, true, taskId, strm, null, notices, 0, 0, 0, 0);
         }
     }
 
@@ -61,9 +90,23 @@ final class EpisodeImportStore {
                 .sorted(Comparator.comparingDouble(row -> row.key().number())).toList();
     }
 
+    synchronized Episode get(Key key) {
+        return rows.get(key);
+    }
+
+    synchronized String lastSubscription() {
+        return rows.values().stream().filter(row -> row.turn() > 0)
+                .max(Comparator.comparingLong(Episode::turn)).map(row -> row.key().subscription()).orElse(null);
+    }
+
+    synchronized Episode startTurn(Key key) {
+        long next = rows.values().stream().mapToLong(Episode::turn).max().orElse(0) + 1;
+        return update(key, row -> row.withTurn(next));
+    }
+
     synchronized boolean archiveRecorded(String taskId) {
         var row = byTask(taskId);
-        return row != null && (row.archived() || row.status() == Status.IMPORTED);
+        return row != null && completed(row);
     }
 
     synchronized Episode byTask(String taskId) {
@@ -76,10 +119,11 @@ final class EpisodeImportStore {
             var key = new Key(id, season, item.getEpisode());
             Episode queued = changed.get(key);
             if (queued == null || queued.status() == Status.QUEUED
-                    && queued.startedAt() == 0 && queued.taskId() == null && !queued.manualRetry()) {
+                    && queued.startedAt() == 0 && queued.taskId() == null && queued.downloadAttempts() == 0
+                    && queued.turn() == 0 && !queued.manualRetry()) {
                 changed.put(key, new Episode(key, item, path, Status.QUEUED, 0, 0,
                         false, false, false, null, null, queued == null ? null : queued.detail(),
-                        queued == null ? List.of() : queued.notices()));
+                        queued == null ? List.of() : queued.notices(), 0, 0, 0, 0));
             }
         }
         commit(changed);

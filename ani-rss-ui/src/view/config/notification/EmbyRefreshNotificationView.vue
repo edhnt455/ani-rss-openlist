@@ -3,8 +3,8 @@
     <SettingsItem label="EmbyHost">
       <el-input v-model="notificationConfig['embyHost']" placeholder="http://x.x.x.x:8096"/>
     </SettingsItem>
-    <SettingsItem label="Emby密钥">
-      <el-input v-model="notificationConfig['embyApiKey']"/>
+    <SettingsItem label="Emby API 密钥">
+      <el-text size="small" type="info">使用「基本设置 → Emby」中的共用密钥</el-text>
     </SettingsItem>
     <SettingsItem label="媒体库">
       <div>
@@ -34,7 +34,7 @@
 
 <script setup>
 import SettingsItem from "@/view/custom/SettingsItem.vue";
-import {onMounted, ref} from "vue";
+import {ref, watch} from "vue";
 import * as http from "@/js/http.js";
 
 const views = ref([])
@@ -43,7 +43,7 @@ const getEmbyViewsLoading = ref(false)
 
 const getEmbyViews = () => {
   getEmbyViewsLoading.value = true
-  http.getEmbyViews(props.notificationConfig)
+  http.getEmbyViews({...props.notificationConfig, embyApiKey: props.config.embyImportApiKey ?? ''})
       .then(res => {
         views.value = res.data
       })
@@ -52,11 +52,13 @@ const getEmbyViews = () => {
       })
 }
 
-onMounted(() => {
-  if (props.notificationConfig['embyHost'] && props.notificationConfig['embyApiKey']) {
+let props = defineProps(['notificationConfig', 'config'])
+
+watch(() => [props.notificationConfig, props.notificationConfig.notificationType], () => {
+  views.value = []
+  if (props.notificationConfig.notificationType === 'EMBY_REFRESH'
+      && props.notificationConfig.embyHost && props.config.embyImportApiKey) {
     getEmbyViews()
   }
-})
-
-let props = defineProps(['notificationConfig', 'config'])
+}, {immediate: true})
 </script>

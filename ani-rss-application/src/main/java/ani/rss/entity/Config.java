@@ -633,7 +633,12 @@ public class Config implements Serializable {
 
     private Boolean openListImportEnabled;
     private String openListStrmRoot;
+    private String moviePilotHost;
+    private String moviePilotApiKey;
+    private String openListStrmCloudRoot;
+    private String moviePilotPanRoot;
     private String embyImportHost;
+    @Schema(description = "Emby API 密钥，供媒体库读取和刷新通知使用")
     private String embyImportApiKey;
     private String embyImportLibraryId;
     private String embyImportStrmRoot;

@@ -1,0 +1,80 @@
+# Emby 共用 API 密钥验证
+
+日期：2026-11-30。
+
+## 行为与兼容
+
+- API 密钥统一在「设置 → 基本设置 → Emby」填写，入库跟踪和媒体库刷新使用同一份。
+- 沿用全局字段 `embyImportApiKey`，已有入库配置无需改字段。该字段为空时，从第一个密钥非空的 Emby 刷新通知迁移；已有全局密钥优先。
+- 加载及保存配置时清除 Emby 刷新通知中的旧密钥，避免更换或清空共用密钥后恢复旧值。其他类型通知的配置保持原值。
+- 读取媒体库和测试通知可以使用当前页面尚未保存的共用密钥，不修改服务端已保存的配置。
+
+## 已通过
+
+- `ani-rss-ui` 下执行 `npm run build`，生产构建通过。构建仍提示播放器依赖的 CommonJS 和大文件警告。
+- 后端源码和全部测试源码编译通过。下列测试共 19 项通过，失败及错误均为 0：
+  - `EmbySharedApiKeyTest`：7 项，覆盖旧配置加载、保存及重载，迁移优先级，密钥更换和清空，两个功能的请求头，以及未保存配置的测试请求。
+  - `OpenListUpstreamCompatibilityTest`：11 项。
+  - `CompletionDispatchTest`：1 项。
+- `git diff --check` 通过。
+- 已将 `EmbySharedApiKeyTest` 加入现有 CI 测试清单。
+
+本机验证命令：
+
+```sh
+mvn -o -B \
+  -Daether.syncContext.named.factory=rwlock-local \
+  -Dskip.installnodepnpm=true -Dskip.pnpm=true \
+  '-DargLine=-javaagent:/Users/apple/.m2/repository/org/mockito/mockito-core/5.24.0/mockito-core-5.24.0.jar' \
+  -pl ani-rss-application -am \
+  -Dtest=EmbySharedApiKeyTest,CompletionDispatchTest,OpenListUpstreamCompatibilityTest \
+  -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+只读 Maven 缓存使用进程内锁；前端已单独构建，因此跳过 Maven 的 Node 下载和 pnpm 步骤。显式加载 Mockito agent 以适应当前沙箱对动态附加的限制。
+
+## 未覆盖与回退
+
+当次沙箱禁止本地端口监听，`EpisodeImportServiceTest` 和 `Upstream360NotificationTest` 的 HTTP 集成测试因 `SocketException: Operation not permitted` 未完成。新增测试在 HTTP 请求边界模拟响应并核对 `X-Emby-Token`，未连接真实 Emby，也未执行浏览器人工操作。现有 HTTP 集成测试仍保留在 CI。
+
+无数据库或环境变量变化。新版保存配置后会移除 Emby 刷新通知内的旧密钥；如需回退到仍使用独立密钥的旧版，应同时恢复升级前的 `config.v2.json`。
+
+# RSS 订阅 → MoviePilot STRM 验证
+
+日期：2026-12-01。以下结果对应本次实现；本次环境允许本地 HTTP 监听。
+
+## 实现与兼容
+
+- 普通 RSS 订阅全局串行、跨番轮转，每番按集数升序；手动合集及 OVA／剧场版沿用既有流程。
+- 核验云端归档后，按实际视频路径调用 P115StrmHelper 文件接口，逐文件启用刮削及媒体服务器刷新。HTTP 请求在独立线程继续，文件出现即转为 `STRM_READY`，不查询 Emby。
+- MP 与 Ani-RSS 共用宿主机绝对路径，默认 `/volume4/Media/Animation/Strm`。旧默认 `/strm` 加载时迁移；自定义根目录保留。OpenList 与 115 根目录按路径段边界匹配，禁止越界。
+- 下载与生成阶段首次加三次重试，持久化次数、阶段、请求开始时间和轮转序号；失败跳过，手动重试已归档任务复用原视频。重启先等待已提交的生成请求，避免立即重复提交。
+- 旧 `IMPORTED` 终态及原入库事件订阅继续兼容，成功通知文本改为 STRM；分集状态与下载列表的整体成功状态一致，批量清理前重新核对状态。
+- MP 地址、Key 或目录缺失时保留队列、提示补充配置，不下载或耗尽重试。原 Emby 共用 API Key 和独立刷新通知保留。
+
+## 已通过
+
+- `npm run build`：生产前端构建通过。保留已有大文件／CommonJS 相关构建提示。
+- 完整 Maven `package`：177 项测试，失败 0、错误 0、跳过 0；前后端打包通过，生成 `ani-rss-application/target/ani-rss.jar`。
+- `EpisodeImportServiceTest` 10 项：跨番轮转、MP 刮削请求未返回时凭文件放行、API 成功但无文件时阻塞、跨重启重试预算、超时失败跳过、任意失败集手动重试、已归档不重新下载、生成阶段恢复、存在空 STRM 即完成、错误番剧／季集匹配、并发唤醒与未配置保护。
+- `MoviePilotStrmClientTest` 7 项：本地真实 HTTP 请求验证 URL 编码后的 Key、文件级参数、目录映射、部分成功／业务失败、只读插件状态、错误响应及密钥不泄漏、目录边界与输入校验。
+- `OpenListRecoveryTest` 17 项：包括重试失败的远端任务使用原任务 ID，不重复提交磁力。
+- `DownloadTaskDeletionTest` 7 项：包括 STRM 阶段失败与已恢复任务在清理前重新核对，保留文件。
+- 其余现有合集、通知、兼容、云盘完整性、重命名及 Emby 共用密钥测试均通过。修复既有 CompletionDispatchTest 的静态初始化顺序依赖。
+- 隔离启动最终 JAR，使用临时配置目录和本地模拟 MP 服务，经 ego-browser 验证登录、打开设置、启用新表单、默认路径、目录缺失错误、连接成功反馈、保存及刷新后的配置回显。未向真实服务提交任务。浏览器和临时服务均在验证后关闭。
+- `git diff --check` 通过。新增 MP 客户端测试已加入 CI。
+
+本地执行命令（前端已先独立构建）：
+
+```sh
+npm --prefix ani-rss-ui run build
+mvn -o -B \
+  -Daether.syncContext.named.factory=rwlock-local \
+  -Dskip.installnodepnpm=true -Dskip.pnpm=true \
+  '-DargLine=-javaagent:/Users/apple/.m2/repository/org/mockito/mockito-core/5.24.0/mockito-core-5.24.0.jar' \
+  package
+```
+
+## 实际部署边界
+
+未连接真实 NAS、OpenList、115、MoviePilot 或 Emby，未推送远程仓库或部署镜像。实际插件登录有效性、MP 输出目录的写权限及插件中的媒体服务器设置需在部署后联调确认。部署、挂载、配置备份及回退步骤见 README「OpenList 订阅自动生成 STRM」。

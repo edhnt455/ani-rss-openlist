@@ -44,6 +44,19 @@ class DownloadTaskDeletionTest {
     }
 
     @Test
+    void bulkCleanupRechecksStrmStatusBeforeDeletingCloudCompletedTask() {
+        var failed = task("strm-failed", TorrentsStateEnum.stoppedUP);
+        var recovered = task("strm-recovered", TorrentsStateEnum.error);
+        when(downloader.getTorrentsInfos()).thenReturn(List.of(failed, recovered));
+        when(downloader.delete(failed, false)).thenReturn(true);
+        var result = DownloadTaskDeletion.delete(downloader, List.of("strm-failed", "strm-recovered"), true,
+                task -> task.setState(task == failed ? TorrentsStateEnum.error : TorrentsStateEnum.stoppedUP));
+        assertEquals(List.of("strm-failed"), result.deleted());
+        assertEquals(List.of("strm-recovered"), result.failed());
+        verify(downloader, never()).delete(recovered, false);
+    }
+
+    @Test
     void partialFailureContinuesOtherTasksAndReportsOnlyConfirmedSuccesses() {
         var first = task("first", TorrentsStateEnum.error);
         var second = task("second", TorrentsStateEnum.error);

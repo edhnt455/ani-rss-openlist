@@ -13,6 +13,7 @@ import static org.mockito.Mockito.*;
 class CompletionDispatchTest {
     @TempDir Path directory;
     @Test void configuredMailDispatchRetriesFalseAndPersistsReceiptWithoutSecrets() throws Exception {
+        assertNotNull(ConfigUtil.CONFIG); // Initialize defaults before ReflectUtil is mocked below.
         var channel=new NotificationConfig().setEnable(true).setRetry(2).setSort(1L)
                 .setNotificationType(NotificationTypeEnum.MAIL).setMailPassword("test-secret")
                 .setStatusList(List.of(NotificationStatusEnum.DOWNLOAD_END));

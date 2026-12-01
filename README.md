@@ -42,20 +42,35 @@
 
 OpenList 没有通用的做种比率、上传限速与全局 Tracker API；这些 qBittorrent 功能无法在 OpenList 后端等价实现。上游文档适用于通用功能，OpenList 的差异以本仓库记录为准。
 
-### 从 OpenList 跟踪到 Emby 入库
+### OpenList 订阅自动生成 STRM
 
-如果 MoviePilot 会把云盘视频生成 STRM 给 Emby，在 Ani-RSS 容器的 `volumes` 下增加一条只读挂载，例如：
+MoviePilot 和 Ani-RSS 的 Docker Compose 都使用相同的宿主机绝对路径：
 
 ```yaml
 volumes:
-  - /volume4/Media/Animation/Strm:/strm:ro
+  - /volume4/Media:/volume4/Media
 ```
 
-打开「设置 → 下载 → Emby 入库跟踪」，启用「逐集处理」。填写 Ani-RSS 的 STRM 目录 `/strm`、Emby 容器内同一目录的路径、Emby 地址和 API 密钥。点「测试并读取媒体库」，选中动漫库后保存。文件按番剧目录、季和集匹配，例如 `碧蓝之海 (2018)/Season 3/碧蓝之海 - S03E01 - 第 1 集.strm`。Emby 的目录映射可以使用另一个根路径。在 Emby 维持媒体库实时监控或定时扫描，Ani-RSS 读取入库结果。
+在「设置 → 下载 → STRM 自动生成」启用「订阅自动处理」，填写 MoviePilot **后端**地址（通常为 `http://moviepilot:3001`）和 API Key。MP 中需启用 P115StrmHelper、配置有效的 115 登录信息，并选择需要刷新的媒体服务器。点击「测试 MoviePilot 与目录」会读取插件状态并检查 Ani-RSS 是否能读取输出目录，不会下载或生成文件。
 
-点击订阅封面可查看各集的归档、STRM 生成和入库状态。启用逐集处理后，Ani-RSS 从 RSS 提供的最早未入库集开始，同一部番的下一集要等当前集确认入库。已有的入库条目直接登记。默认每分钟检查一次，等待超过 30 分钟时提醒一次并继续检查。可以把设置中的回调地址添加到 Emby 的「新媒体已添加」Webhook，让 Ani-RSS 提前核对。
+默认路径如下，下载模板需另行填写到下载设置中：
 
-通知沿用订阅开关和已启用的通知渠道。「下载完成」或「Emby 已入库」订阅入库成功提醒，「错误」订阅超时和失败提醒。下载或归档失败时，在分集管理里点「重试本集」。云盘已归档后，可在 MoviePilot 或 Emby 处理，再点「重新检查」。分集记录保存于配置目录的 `openlist-episodes.json`，与 OpenList 下载任务记录分开保存。
+| 用途 | 路径 |
+|---|---|
+| Ani-RSS 下载模板 | `/115/Media/Animation/Link/${title}/Season ${season}` |
+| OpenList 媒体根目录 | `/115/Media/Animation/Link` |
+| 对应的 115 网盘根目录 | `/Media/Animation/Link` |
+| MP 输出、Ani-RSS 读取 STRM | `/volume4/Media/Animation/Strm` |
+
+这里 `/115` 对应 115 网盘根目录。程序按目录边界替换 OpenList 前缀，调用插件的文件接口 `api_strm_sync_creata`，保留番剧和季目录结构。MP 的输出路径与 Ani-RSS 的读取路径完全一致。旧默认值 `/strm` 会迁移为上述宿主机绝对路径；升级时请同步调整两个容器的挂载。自定义路径保留原值。
+
+普通 RSS 订阅共用一个串行队列，各番轮流处理一集，同番按集数升序。OpenList 下载后先完成云端重命名、移动和完整性核验，再请求 MP 生成本集 STRM。每两秒检查一次，**对应 STRM 文件存在就标记成功并开始下一任务**，无需等待 MP 请求返回、刮削结束或 Emby 入库。刮削和媒体服务器刷新由 MP 在后台继续执行；已有对应 STRM 的集数直接登记。手动合集和 OVA／剧场版保留原有下载流程。
+
+下载和 STRM 生成阶段各自动重试 3 次（加首次共 4 次），STRM 单次等待默认 30 分钟，可在设置中调整。仍失败则记录原因、通知并继续其他任务。MP 配置或共享目录不完整时保留队列并提示补充设置。点击订阅封面查看分集状态，失败项可单独「重试本集」；已归档的视频复用网盘文件，不重复下载。分集进度、轮转位置及尝试次数保存在配置目录的 `openlist-episodes.json`，重启后按已保存阶段恢复，已提交的生成请求先等待文件或超时再重试。
+
+通知沿用订阅开关和当前渠道，「下载完成」或「STRM 已生成」均可接收成功提醒；旧「Emby 已入库」事件选择继续兼容。后台刮削／刷新错误记录在日志中，不撤销已确认的 STRM 成功状态。独立的 Emby 刷新通知仍可使用「基本设置 → Emby」的共用密钥。
+
+部署前停止 Ani-RSS 并备份配置目录中的 `config.v2.json`、`openlist-episodes.json` 和 `openlist-tasks.json`，然后更新镜像及上述挂载，启动后填写 MP 配置、测试并保存。无需数据库迁移或新增环境变量。本地构建可执行 `mvn package`，生成的程序位于 `ani-rss-application/target/ani-rss.jar`。如需回退，停止新版、恢复旧镜像及升级前的这三份记录，再启动并核对任务；云盘视频和 STRM 文件均保留。新版分集状态包含 `GENERATING`，回退时需同时恢复分集记录。
 
 ### OpenList 合集下载
 

@@ -1,0 +1,158 @@
+package ani.rss.service;
+
+import ani.rss.commons.FileUtils;
+import ani.rss.commons.GsonStatic;
+import ani.rss.entity.Config;
+import ani.rss.entity.OpenListFileInfo;
+import com.google.gson.JsonObject;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+@Component
+public class MoviePilotStrmClient {
+    private final HttpClient http;
+
+    public MoviePilotStrmClient() {
+        this(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
+                .followRedirects(HttpClient.Redirect.NEVER).build());
+    }
+
+    MoviePilotStrmClient(HttpClient http) {
+        this.http = http;
+    }
+
+    record Plan(List<Map<String, Object>> files, List<String> strms) {}
+
+    static int timeoutMinutes(Config config) {
+        return Math.clamp(config.getOpenListImportTimeoutMinutes() == null
+                ? 30 : config.getOpenListImportTimeoutMinutes(), 1, 1440);
+    }
+
+    static String cloudPath(String value) {
+        if (value == null || !value.startsWith("/") || value.contains("\\")
+                || value.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("网盘路径必须是以 / 开头的绝对路径");
+        }
+        for (String part : value.split("/")) {
+            if (part.equals(".") || part.equals("..")) throw new IllegalArgumentException("网盘路径不能包含 . 或 ..");
+        }
+        String path = value.replaceAll("/+", "/").replaceFirst("/+$", "");
+        return path.isEmpty() ? "/" : path;
+    }
+
+    static Path strmPath(Config config, String relative) {
+        Path root = EpisodeImportProbe.strmRoot(config);
+        Path target = root.resolve(relative).normalize();
+        if (Path.of(relative).isAbsolute() || !target.startsWith(root) || target.equals(root)) {
+            throw new IllegalArgumentException("STRM 文件不在配置的输出目录内");
+        }
+        return target;
+    }
+
+    static Plan plan(Config config, List<OpenListFileInfo> files) {
+        String sourceRoot = cloudPath(config.getOpenListStrmCloudRoot());
+        String panRoot = cloudPath(config.getMoviePilotPanRoot());
+        String prefix = sourceRoot.equals("/") ? "/" : sourceRoot + "/";
+        String panPrefix = panRoot.equals("/") ? "/" : panRoot + "/";
+        Path localRoot = EpisodeImportProbe.strmRoot(config);
+        List<Map<String, Object>> payload = new ArrayList<>();
+        List<String> targets = new ArrayList<>();
+        for (var file : files) {
+            if (!FileUtils.isVideoFormat(file.getName())) continue;
+            String source = cloudPath(file.getPath() + "/" + file.getName());
+            if (!source.startsWith(prefix)) throw new IllegalArgumentException("下载目录不在配置的 OpenList 媒体根目录内");
+            String relative = source.substring(prefix.length());
+            String target = relative.substring(0, relative.lastIndexOf('.') + 1) + "strm";
+            strmPath(config, target);
+            if (targets.contains(target)) throw new IllegalArgumentException("多个媒体文件对应同一个 STRM 路径");
+            targets.add(target);
+            payload.add(Map.of("name", file.getName(), "pan_path", panPrefix + relative,
+                    "local_path", localRoot.toString(), "pan_media_path", panRoot,
+                    "scrape_metadata", true, "media_server_refresh", true));
+        }
+        if (payload.isEmpty()) throw new IllegalArgumentException("未找到已核验的视频文件");
+        if (payload.size() != 1) throw new IllegalArgumentException("本集对应多个视频文件，请检查文件匹配或使用合集下载");
+        return new Plan(List.copyOf(payload), List.copyOf(targets));
+    }
+
+    private static URI endpoint(Config config, String action) {
+        String host = config.getMoviePilotHost() == null ? "" : config.getMoviePilotHost().strip().replaceFirst("/+$", "");
+        String key = config.getMoviePilotApiKey() == null ? "" : config.getMoviePilotApiKey().strip();
+        if (key.isEmpty()) throw new IllegalArgumentException("请填写 MoviePilot API Key");
+        try {
+            URI uri = URI.create(host);
+            if (!("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
+                    || uri.getHost() == null || uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null) {
+                throw new IllegalArgumentException();
+            }
+            return URI.create(host + "/api/v1/plugin/P115StrmHelper/" + action
+                    + "?apikey=" + URLEncoder.encode(key, StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("请输入有效的 MoviePilot HTTP 或 HTTPS 地址");
+        }
+    }
+
+    static void validate(Config config) {
+        EpisodeImportProbe.strmRoot(config);
+        cloudPath(config.getOpenListStrmCloudRoot());
+        cloudPath(config.getMoviePilotPanRoot());
+        endpoint(config, "api_strm_sync_creata");
+    }
+
+    public void test(Config config) {
+        validate(config);
+        var request = HttpRequest.newBuilder(endpoint(config, "get_status")).timeout(Duration.ofSeconds(20)).GET().build();
+        JsonObject body = send(request);
+        JsonObject data = body.getAsJsonObject("data");
+        if (data == null || !data.has("enabled") || !data.get("enabled").getAsBoolean()
+                || !data.has("has_client") || !data.get("has_client").getAsBoolean()) {
+            throw new IllegalStateException("请启用 P115StrmHelper 插件并配置有效的 115 登录信息");
+        }
+    }
+
+    public void generate(Config config, Plan plan) {
+        var request = HttpRequest.newBuilder(endpoint(config, "api_strm_sync_creata"))
+                .timeout(Duration.ofMinutes(timeoutMinutes(config))).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(GsonStatic.toJson(Map.of("data", plan.files())))).build();
+        JsonObject body = send(request);
+        JsonObject data = body.getAsJsonObject("data");
+        if (!body.has("code") || body.get("code").getAsInt() != 10200 || data == null
+                || !data.has("fail_count") || data.get("fail_count").getAsInt() != 0
+                || !data.has("success_count") || data.get("success_count").getAsInt() != plan.files().size()
+                || data.has("fail") && !data.getAsJsonArray("fail").isEmpty()) {
+            throw new IllegalStateException("MoviePilot 未能完整生成本集 STRM，请检查插件日志");
+        }
+    }
+
+    private JsonObject send(HttpRequest request) {
+        try {
+            var response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new IllegalStateException("MoviePilot API 返回 HTTP " + response.statusCode());
+            }
+            JsonObject body = GsonStatic.GSON.fromJson(response.body(), JsonObject.class);
+            if (body == null) throw new IllegalArgumentException();
+            return body;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("MoviePilot 请求已中断");
+        } catch (IOException e) {
+            // Never expose a request URI: its query contains the MoviePilot API key.
+            throw new IllegalStateException("无法连接 MoviePilot 或请求超时，请检查地址、密钥和插件日志");
+        } catch (com.google.gson.JsonParseException | IllegalArgumentException e) {
+            throw new IllegalStateException("MoviePilot API 响应格式无效");
+        }
+    }
+}

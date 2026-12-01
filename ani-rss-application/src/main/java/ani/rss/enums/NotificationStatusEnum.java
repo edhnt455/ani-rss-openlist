@@ -13,6 +13,7 @@ public enum NotificationStatusEnum {
      */
     DOWNLOAD_END("🎉", "下载完成"),
     EMBY_IMPORTED("🎉", "Emby 已入库"),
+    STRM_GENERATED("🎉", "STRM 已生成"),
     /**
      * 缺集
      */

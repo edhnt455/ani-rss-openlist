@@ -38,7 +38,7 @@ public class TorrentsInfosController extends BaseController {
         if (ids == null || ids.isEmpty() || ids.stream().anyMatch(id -> id == null || id.isBlank())) {
             return Result.error("请选择需要删除的下载任务");
         }
-        return Result.success(TorrentUtil.deleteTasks(ids, failedOnly));
+        return Result.success(TorrentUtil.deleteTasks(ids, failedOnly, episodeImportService::describe));
     }
 
 }

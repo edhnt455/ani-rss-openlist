@@ -2,7 +2,7 @@
   <el-dialog v-model="visible" :title="ani.title + ' · 分集管理'" width="min(700px, 94vw)">
     <div class="episode-toolbar">
       <el-text v-if="view.rows.length" size="small" type="info">
-        {{ imported }} / {{ view.rows.length }} 集已入库
+        {{ imported }} / {{ view.rows.length }} 集 STRM 已生成
       </el-text>
       <el-button v-if="view.enabled" icon="Refresh" :loading="checking" @click="check()">
         重新检查
@@ -11,7 +11,7 @@
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon/>
     <el-alert v-else-if="loaded && !view.enabled"
-              title="在设置 → 下载 → Emby 入库跟踪中启用核对"
+              title="在设置 → 下载 → STRM 自动生成中启用订阅队列"
               type="info" :closable="false" show-icon/>
     <div v-loading="!loaded" class="episode-content">
       <el-empty v-if="loaded && !error && !view.rows.length"
@@ -30,7 +30,7 @@
             {{ states[row.status]?.label ?? row.status }}
           </el-tag>
           <el-text v-if="row.overdue" type="warning" size="small">等待超时</el-text>
-          <el-button v-if="view.enabled && row.current && row.status === 'FAILED' && ani.enable"
+          <el-button v-if="view.enabled && row.episode > 0 && row.status === 'FAILED' && ani.enable"
                      type="primary" size="small" :loading="checking" @click="check(row.episode)">
             重试本集
           </el-button>
@@ -48,9 +48,10 @@ const states = {
   QUEUED: {label: '排队中', type: 'info'},
   DOWNLOADING: {label: '下载与归档中', type: 'primary'},
   ARCHIVED: {label: '云盘已归档', type: 'info'},
-  STRM_READY: {label: 'STRM 已生成', type: 'primary'},
+  GENERATING: {label: '生成 STRM 中', type: 'primary'},
+  STRM_READY: {label: 'STRM 已生成', type: 'success'},
   VERIFYING: {label: '等待核对', type: 'warning'},
-  IMPORTED: {label: 'Emby 已入库', type: 'success'},
+  IMPORTED: {label: 'STRM 已生成', type: 'success'},
   FAILED: {label: '处理失败', type: 'danger'}
 }
 const visible = ref(false)
@@ -59,7 +60,7 @@ const view = ref({enabled: false, rows: []})
 const loaded = ref(false)
 const checking = ref(false)
 const error = ref('')
-const imported = computed(() => view.value.rows.filter(row => row.status === 'IMPORTED').length)
+const imported = computed(() => view.value.rows.filter(row => ['STRM_READY', 'IMPORTED'].includes(row.status)).length)
 
 let timer
 let request = 0

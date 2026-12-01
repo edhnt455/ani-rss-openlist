@@ -41,7 +41,7 @@ public class EmbyController extends BaseController {
     @Operation(summary = "获取媒体库")
     @PostMapping("/getEmbyViews")
     public Result<List<EmbyViews>> getEmbyViews(@RequestBody NotificationConfig notificationConfig) {
-        List<EmbyViews> views = embyRefreshService.getViews(notificationConfig);
+        List<EmbyViews> views = embyRefreshService.getViews(notificationConfig, notificationConfig.getEmbyApiKey());
         return Result.success(views);
     }
 

@@ -18,6 +18,12 @@
     <el-collapse-item name="trackers" title="Trackers">
       <TrackersView :config="props.config"/>
     </el-collapse-item>
+    <el-collapse-item name="emby" title="Emby">
+      <SettingsItem label="Emby API 密钥">
+        <el-input v-model.trim="props.config.embyImportApiKey" show-password autocomplete="new-password"/>
+        <el-text size="small" type="info">供 Emby 媒体库读取和刷新通知使用</el-text>
+      </SettingsItem>
+    </el-collapse-item>
     <el-collapse-item name="bangumi" title="Bangumi">
       <BangumiView :config="props.config"/>
     </el-collapse-item>
@@ -41,6 +47,7 @@ import OtherView from "@/view/config/basic/OtherView.vue";
 import BangumiView from "@/view/config/basic/BangumiView.vue";
 import BackupView from "./basic/BackupView.vue";
 import ScrapeView from "./basic/ScrapeView.vue";
+import SettingsItem from "@/view/custom/SettingsItem.vue";
 
 let activeName = ref('page')
 

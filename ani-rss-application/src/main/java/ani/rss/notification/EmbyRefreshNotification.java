@@ -23,7 +23,8 @@ public class EmbyRefreshNotification implements BaseNotification {
      */
     @Override
     public void test(NotificationConfig notificationConfig, Ani ani, String text, NotificationStatusEnum notificationStatusEnum) {
-        send(notificationConfig, ani, text, notificationStatusEnum);
+        EmbyRefreshService service = SpringUtil.getBean(EmbyRefreshService.class);
+        service.refresh(notificationConfig, notificationConfig.getEmbyApiKey());
     }
 
     /**

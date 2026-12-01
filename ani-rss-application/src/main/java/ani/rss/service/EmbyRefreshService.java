@@ -4,6 +4,7 @@ import ani.rss.commons.GsonStatic;
 import ani.rss.entity.EmbyViews;
 import ani.rss.entity.NotificationConfig;
 import ani.rss.util.basic.HttpReq;
+import ani.rss.util.other.ConfigUtil;
 import cn.hutool.core.lang.Assert;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -19,13 +20,18 @@ public class EmbyRefreshService {
      * 扫描媒体库
      */
     public void refresh(NotificationConfig notificationConfig) {
+        refresh(notificationConfig, null);
+    }
+
+    public void refresh(NotificationConfig notificationConfig, String apiKey) {
+        String embyApiKey = apiKey == null ? ConfigUtil.CONFIG.getEmbyImportApiKey() : apiKey;
         List<String> viewIds = notificationConfig.getEmbyRefreshViewIds();
-        List<EmbyViews> views = getViews(notificationConfig);
+        List<EmbyViews> views = getViews(notificationConfig, embyApiKey);
 
         List<String> newViewIds = views
                 .stream()
                 .filter(view -> viewIds.contains(view.getId()))
-                .peek(view -> refresh(view, notificationConfig))
+                .peek(view -> refresh(view, notificationConfig, embyApiKey))
                 .map(EmbyViews::getId)
                 .toList();
 
@@ -38,8 +44,11 @@ public class EmbyRefreshService {
      * @param embyViews 媒体库
      */
     public void refresh(EmbyViews embyViews, NotificationConfig notificationConfig) {
+        refresh(embyViews, notificationConfig, ConfigUtil.CONFIG.getEmbyImportApiKey());
+    }
+
+    private void refresh(EmbyViews embyViews, NotificationConfig notificationConfig, String embyApiKey) {
         String embyHost = notificationConfig.getEmbyHost();
-        String embyApiKey = notificationConfig.getEmbyApiKey();
 
         Assert.notBlank(embyHost, "embyHost 为空");
         Assert.notBlank(embyApiKey, "embyApiKey 为空");
@@ -65,8 +74,12 @@ public class EmbyRefreshService {
      * @return 媒体库列表
      */
     public List<EmbyViews> getViews(NotificationConfig notificationConfig) {
+        return getViews(notificationConfig, null);
+    }
+
+    public List<EmbyViews> getViews(NotificationConfig notificationConfig, String apiKey) {
         String embyHost = notificationConfig.getEmbyHost();
-        String embyApiKey = notificationConfig.getEmbyApiKey();
+        String embyApiKey = apiKey == null ? ConfigUtil.CONFIG.getEmbyImportApiKey() : apiKey;
 
         Assert.notBlank(embyHost, "embyHost 为空");
         Assert.notBlank(embyApiKey, "embyApiKey 为空");

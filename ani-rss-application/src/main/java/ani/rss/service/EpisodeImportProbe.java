@@ -77,9 +77,6 @@ final class EpisodeImportProbe {
                     if (folderSeason != namedSeason || tag.find()) {
                         return new Strm(null, "STRM 季目录与文件名不一致 · " + name);
                     }
-                    if (Files.size(path) == 0) {
-                        return new Strm(null, "STRM 文件为空 · " + name);
-                    }
                     matches.add(name);
                 }
             }
@@ -109,58 +106,13 @@ final class EpisodeImportProbe {
     static Path strmRoot(Config config) {
         Path root = Path.of(StrUtil.nullToEmpty(config.getOpenListStrmRoot()).strip()).normalize();
         if (!root.isAbsolute() || !Files.isDirectory(root) || !Files.isReadable(root)) {
-            throw new IllegalArgumentException("Ani-RSS 无法读取 STRM 根目录，请检查只读挂载和权限");
+            throw new IllegalArgumentException("Ani-RSS 无法读取 STRM 根目录，请检查目录挂载和权限");
         }
         return root;
     }
 
     static List<EmbyViews> libraries(Config config) {
         return GsonStatic.fromJsonList(items(config, "/Library/MediaFolders", Map.of()), EmbyViews.class);
-    }
-
-    static boolean imported(Config config, Ani ani, double episode, String relative) {
-        String library = config.getEmbyImportLibraryId();
-        if (StrUtil.hasBlank(library, config.getEmbyImportStrmRoot())) {
-            throw new IllegalArgumentException("请设置 Emby 动漫媒体库和 Emby 内的 STRM 根目录");
-        }
-        String root = normalizedPath(config.getEmbyImportStrmRoot()).replaceFirst("/+$", "");
-        String target = root + "/" + relative;
-        String seriesPath = root + "/" + relative.substring(0, relative.indexOf('/'));
-        var episodes = items(config, "/Items", Map.of(
-                "ParentId", library, "Recursive", true, "IncludeItemTypes", "Episode",
-                "Path", config.getEmbyImportStrmRoot().contains("\\") ? target.replace('/', '\\') : target,
-                "Fields", "Path", "EnableTotalRecordCount", false));
-        for (var element : episodes) {
-            var item = element.getAsJsonObject();
-            if (!value(item, "Type").equalsIgnoreCase("Episode")
-                    || value(item, "LocationType").equalsIgnoreCase("Virtual")
-                    || !normalizedPath(value(item, "Path")).equals(target)
-                    || number(item, "ParentIndexNumber") != ani.getSeason() || number(item, "IndexNumber") != episode) {
-                continue;
-            }
-            String seriesId = value(item, "SeriesId");
-            if (seriesId.isBlank()) continue;
-            var series = items(config, "/Items", Map.of(
-                    "ParentId", library, "Recursive", true, "IncludeItemTypes", "Series",
-                    "Ids", seriesId, "Fields", "Path,ProviderIds", "EnableTotalRecordCount", false));
-            for (var show : series) {
-                var details = show.getAsJsonObject();
-                if (seriesId.equals(value(details, "Id")) && value(details, "Type").equalsIgnoreCase("Series")
-                        && normalizedPath(value(details, "Path")).replaceFirst("/+$", "").equals(seriesPath)
-                        && matchesProvider(details, ani)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private static boolean matchesProvider(JsonObject series, Ani ani) {
-        if (ani.getTmdb() == null || StrUtil.isBlank(ani.getTmdb().getId())
-                || !(series.get("ProviderIds") instanceof JsonObject ids)) return true;
-        return ids.entrySet().stream().filter(entry -> entry.getKey().equalsIgnoreCase("Tmdb"))
-                .filter(entry -> !entry.getValue().isJsonNull())
-                .allMatch(entry -> ani.getTmdb().getId().equals(entry.getValue().getAsString()));
     }
 
     private static JsonArray items(Config config, String path, Map<String, Object> params) {
@@ -186,17 +138,4 @@ final class EpisodeImportProbe {
                 });
     }
 
-    private static String normalizedPath(String path) {
-        return path.strip().replace('\\', '/');
-    }
-
-    private static String value(JsonObject item, String key) {
-        var value = item.get(key);
-        return value == null || value.isJsonNull() ? "" : value.getAsString();
-    }
-
-    private static double number(JsonObject item, String key) {
-        String value = value(item, key);
-        return value.isEmpty() ? Double.NaN : Double.parseDouble(value);
-    }
 }
