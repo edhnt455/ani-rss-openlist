@@ -79,6 +79,22 @@ public class MoviePilotStrmClient {
         return "目录「" + directory + "」不在 OpenList 媒体根目录「" + config.getOpenListStrmCloudRoot() + "」下";
     }
 
+    /**
+     * OpenList 的保存位置只写媒体根目录后面的部分，解析时始终接上当前媒体根目录。
+     */
+    static String withMediaRoot(Config config, String template) {
+        if (!"OpenList".equals(config.getDownloadToolType()) || template == null || template.isBlank()) return template;
+        String root;
+        try {
+            root = cloudPath(config.getOpenListStrmCloudRoot());
+        } catch (IllegalArgumentException e) {
+            return template;
+        }
+        if (root.equals("/")) return template;
+        String path = template.replace('\\', '/').strip();
+        return root + (path.startsWith("/") ? path : "/" + path);
+    }
+
     static Plan plan(Config config, List<OpenListFileInfo> files) {
         String sourceRoot = cloudPath(config.getOpenListStrmCloudRoot());
         String panRoot = cloudPath(config.getMoviePilotPanRoot());

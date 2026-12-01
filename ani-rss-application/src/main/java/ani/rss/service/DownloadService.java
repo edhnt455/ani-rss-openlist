@@ -528,7 +528,7 @@ public class DownloadService {
         Ani clone = ObjectUtil.clone(ani);
         clone.setCustomDownloadPathTemplate(downloadPathTemplate)
                 .setCustomDownloadPath(true);
-        return getDownloadPath(clone, CONFIG);
+        return expandDownloadPath(clone, CONFIG, false);
     }
 
     /**
@@ -538,6 +538,10 @@ public class DownloadService {
      * @return 下载位置
      */
     public String getDownloadPath(Ani ani, Config config) {
+        return expandDownloadPath(ani, config, true);
+    }
+
+    private String expandDownloadPath(Ani ani, Config config, boolean openListSaveLocation) {
         Boolean customDownloadPath = ani.getCustomDownloadPath();
         String customDownloadPathTemplate = ani.getCustomDownloadPathTemplate();
         Boolean ova = ani.getOva();
@@ -553,10 +557,11 @@ public class DownloadService {
             // 自定义下载位置
             downloadPathTemplate = StrUtil.split(customDownloadPathTemplate, "\n", true, true)
                     .stream()
-                    .map(FileUtils::getAbsolutePath)
                     .findFirst()
                     .orElse(downloadPathTemplate);
+            if (!openListSaveLocation) downloadPathTemplate = FileUtils.getAbsolutePath(downloadPathTemplate);
         }
+        if (openListSaveLocation) downloadPathTemplate = MoviePilotStrmClient.withMediaRoot(config, downloadPathTemplate);
 
         String title = ani.getTitle().trim();
 

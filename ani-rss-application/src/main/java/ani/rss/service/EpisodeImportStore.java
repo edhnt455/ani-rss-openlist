@@ -70,9 +70,19 @@ final class EpisodeImportStore {
                     "等待 MoviePilot 生成 STRM（第 " + (strmAttempts + 1) + "/4 次）", notices, downloadAttempts, strmAttempts + 1, now, turn);
         }
 
-        Episode retry(String path) {
-            return new Episode(key, item, path, archived ? Status.ARCHIVED : Status.QUEUED, 0, 0,
+        Episode retry() {
+            return new Episode(key, item, savePath, archived ? Status.ARCHIVED : Status.QUEUED, 0, 0,
                     archived, false, true, taskId, strm, null, notices, 0, 0, 0, 0);
+        }
+
+        Episode switchDownloadPath(String path) {
+            return new Episode(key, item, path, Status.QUEUED, 0, 0,
+                    false, false, manualRetry, null, strm, null, notices, 0, 0, 0, turn);
+        }
+
+        Episode needsDownload() {
+            return new Episode(key, item, savePath, Status.QUEUED, 0, 0,
+                    false, false, manualRetry, null, strm, null, notices, downloadAttempts, strmAttempts, attemptStartedAt, turn);
         }
     }
 

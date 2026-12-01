@@ -50,7 +50,8 @@ final class EpisodeImportProbe {
         if (!episodeMatches(stem, ani.getSeason(), item.getEpisode()) || !tag.find()) return false;
         String title = stem.substring(0, tag.start()).replaceFirst("^\\[[^]]+]\\s*", "")
                 .replaceFirst("[\\s_-]+$", "");
-        return matchesSeries(title, ani);
+        var subscriptionTitle = YEAR_SUFFIX.matcher(ani.getTitle().strip());
+        return matchesSeries(title, ani) || subscriptionTitle.matches() && subscriptionTitle.group(1).strip().equalsIgnoreCase(title);
     }
 
     static Strm findStrm(Config config, Ani ani, double episode) throws IOException {

@@ -14,7 +14,7 @@
       </SettingsItem>
       <SettingsItem label="OpenList 媒体根目录">
         <el-input v-model.trim="config.openListStrmCloudRoot" placeholder="/115/Media/Animation/Link"/>
-        <el-text size="small" type="info">下载模板应位于此目录下，例如此目录 + /${title}/Season ${season}。</el-text>
+        <el-text size="small" type="info">保存位置和剧场版保存位置会自动加在这个目录后面。这里填 /115/Media/Animation/Link 时，保存位置只需填 /${title}/Season ${season}。</el-text>
       </SettingsItem>
       <SettingsItem label="115 媒体根目录">
         <el-input v-model.trim="config.moviePilotPanRoot" placeholder="/Media/Animation/Link"/>

@@ -50,41 +50,47 @@ class OpenListRecoveryTest {
         when(api.fsBatchRename(anyList(), anyString())).thenReturn(true);
     }
     @Test
-    void archiveLookupUsesSavedNamesAndReturnsTheSameFilesItVerified() {
-        var store = store(List.of(entry("01.mkv", "旧模板第 1 集.mkv", 100), entry("01.ass", "旧模板第 1 集.ass", 10)));
-        when(api.fsListChecked("/anime", true)).thenReturn(List.of(file("/anime", "旧模板第 1 集.mkv", 100),
-                file("/anime", "旧模板第 1 集.ass", 10)), List.of());
-        var archive = downloader(store).checkEpisodeArchive("/new-root", name -> false, store.get("task"));
-        assertNull(archive.problem());
-        assertEquals("/anime", archive.path());
-        assertEquals(List.of("旧模板第 1 集.mkv"), archive.videos().stream().map(OpenListFileInfo::getName).toList());
-        verify(api).fsListChecked("/anime", true);
-    }
-
-    @Test
-    void archiveLookupExplainsMissingFilesAndSizeMismatch() {
+    void archiveLookupOnlyScansCurrentPathAndDoesNotRequireAnExactRecordedSizeOrSubtitles() {
         var store = store(List.of(entry("01.mkv", "E01.mkv", 100), entry("01.ass", "E01.ass", 10)));
-        when(api.fsListChecked("/anime", true)).thenReturn(List.of(file("/anime", "E01.mkv", 100)),
-                List.of(file("/anime", "E01.mkv", 99), file("/anime", "E01.ass", 10)));
-        var downloader = downloader(store);
-        assertEquals("缺少归档文件「E01.ass」", downloader.checkEpisodeArchive("/anime", name -> true, store.get("task")).problem());
-        assertEquals("归档文件大小不符「E01.mkv」，预期 100 字节，实际 99 字节",
-                downloader.checkEpisodeArchive("/anime", name -> true, store.get("task")).problem());
+        when(api.fsListChecked("/new-root", true)).thenReturn(List.of(file("/new-root", "E01.mkv", 99),
+                file("/new-root", "E02.mkv", 100)));
+        var archive = downloader(store).checkEpisodeArchive("/new-root", name -> name.startsWith("E01"));
+        assertNull(archive.problem());
+        assertEquals(List.of(file("/new-root", "E01.mkv", 99)), archive.videos());
+        verify(api, never()).fsListChecked("/anime", true);
     }
 
     @Test
-    void relocatedArchiveRequiresOneMatchingEpisodeWithTheRecordedSize() {
-        var store = store(List.of(entry("05.mp4", "药屋少女的呢喃 (2023) S03E05.mp4", 353871055)));
-        var task = store.get("task").setCompleted(true);
-        var downloader = downloader(store);
-        var relocated = file("/link", "药屋少女的呢喃 - S03E05 - 第 5 集.mp4", 353871055);
-        var wrongSize = file("/link", "版本 B - S03E05.mp4", 10);
-        var wrongEpisode = file("/link", "药屋少女的呢喃 - S03E06.mp4", 353871055);
-        when(api.fsListChecked("/link", true)).thenReturn(List.of(wrongSize, wrongEpisode),
-                List.of(relocated, wrongSize, wrongEpisode), List.of(relocated, file("/link", "版本 C - S03E05.mp4", 353871055)));
-        assertTrue(downloader.findRelocatedEpisodeVideo("/link", name -> name.contains("S03E05"), task).isEmpty());
-        assertEquals(relocated, downloader.findRelocatedEpisodeVideo("/link", name -> name.contains("S03E05"), task).orElseThrow());
-        assertTrue(downloader.findRelocatedEpisodeVideo("/link", name -> name.contains("S03E05"), task).isEmpty());
+    void archiveLookupDistinguishesMissingDirectoryFromInvalidVideoAndReadFailure() {
+        var downloader = downloader(store(List.of()));
+        when(api.fsListChecked("/link", true)).thenThrow(new IllegalStateException("OpenList fs/list: object not found"))
+                .thenReturn(List.of(file("/link", "E01.mkv", 0)))
+                .thenThrow(new IllegalStateException("OpenList fs/list: permission denied"));
+        var missing = downloader.checkEpisodeArchive("/link", name -> true);
+        assertTrue(missing.videos().isEmpty());
+        assertNull(missing.problem());
+        var invalid = downloader.checkEpisodeArchive("/link", name -> true);
+        assertTrue(invalid.videos().isEmpty());
+        assertTrue(invalid.problem().contains("E01.mkv"));
+        assertThrows(IllegalStateException.class, () -> downloader.checkEpisodeArchive("/link", name -> true));
+    }
+
+    @Test
+    void completedSameDirectoryTaskCannotBlockNewOfflineSubmission() throws Exception {
+        var store = store(List.of(entry("01.mkv", "E01.mkv", 100)));
+        store.completed("task", List.of("E01.mkv"), 100);
+        Path seed = directory.resolve("hash.torrent");
+        Files.writeString(seed, "d4:infod6:lengthi100e4:name6:01.mkv6:pieces20:00000000000000000000ee");
+        when(api.mkdir(anyString())).thenReturn(true);
+        when(api.fsAddOfflineDownload(anyString(), startsWith("/anime/"), any())).thenReturn("new-task");
+        when(api.taskInfo("new-task")).thenReturn(Optional.of(new OpenListTaskInfo().setState(OpenListTaskInfo.State.Failed)));
+
+        assertFalse(downloader(store).downloadEpisode(new Ani(), new Item().setReName("E01"), "/anime",
+                seed.toFile(), null, false, System.currentTimeMillis() + 60_000));
+        assertTrue(store.get("task").isCompleted());
+        assertEquals("/anime", store.get("new-task").getSavePath());
+        verify(api).fsAddOfflineDownload(anyString(), startsWith("/anime/"), any());
+        verify(api, never()).taskInfo("task");
     }
 
     @Test

@@ -16,16 +16,12 @@ import ani.rss.util.other.AniUtil;
 import ani.rss.util.other.ConfigUtil;
 import ani.rss.util.other.NotificationUtil;
 import ani.rss.util.other.TorrentUtil;
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.ObjectUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
@@ -82,11 +78,11 @@ class EpisodeImportServiceTest {
         torrent = Files.createFile(temp.resolve("fixture.torrent")).toFile();
         when(downloads.getDownloadPath(any())).thenAnswer(call -> cloud(call.getArgument(0)));
         when(openList.episodeTasks(anyString())).thenAnswer(call -> tasks.getOrDefault(call.getArgument(0), List.of()));
-        when(openList.checkEpisodeArchive(anyString(), any(), nullable(OpenListTaskStore.Task.class))).thenAnswer(call -> {
+        when(openList.checkEpisodeArchive(anyString(), any())).thenAnswer(call -> {
             Predicate<String> match = call.getArgument(1);
             String path = call.getArgument(0);
             var videos = files.getOrDefault(path, List.of()).stream().filter(f -> match.test(f.getName())).toList();
-            return new OpenList.EpisodeArchive(path, videos, videos.isEmpty() ? "未找到视频" : null);
+            return new OpenList.EpisodeArchive(path, videos, null);
         });
         when(openList.downloadEpisode(any(), any(), anyString(), any(), nullable(String.class), anyBoolean(), anyLong()))
                 .thenAnswer(call -> {
@@ -282,31 +278,23 @@ class EpisodeImportServiceTest {
     }
 
     @Test
-    void completedOpenListTaskWithMissingArchiveKeepsSpecificFailureAndDoesNotDownloadAgain() {
+    void completedTaskInSameFolderDoesNotBlockRedownloadWhenVideoIsMissing() throws Exception {
         Ani a = seed("a", "番剧 A", 1);
         archive(a, item(a, 1));
-        doReturn(new OpenList.EpisodeArchive(cloud(a), List.of(), "缺少归档文件「第01集.ass」"))
-                .when(openList).checkEpisodeArchive(eq(cloud(a)), any(), nullable(OpenListTaskStore.Task.class));
-        var logger = (Logger) LoggerFactory.getLogger(EpisodeImportService.class);
-        var logs = new ListAppender<ILoggingEvent>();
-        logs.start();
-        logger.addAppender(logs);
-        try (var aniUtil = mockStatic(AniUtil.class); var notifications = mockStatic(NotificationUtil.class)) {
-            for (int attempt = 0; attempt < EpisodeImportService.MAX_ATTEMPTS; attempt++) {
-                expire(a, 1);
-                service.process();
-            }
-            assertEquals(FAILED, row(a, 1).status());
-            assertTrue(row(a, 1).archived());
-            assertEquals(0, row(a, 1).downloadAttempts());
-            assertTrue(row(a, 1).detail().contains("缺少归档文件「第01集.ass」"));
-            assertTrue(logs.list.stream().anyMatch(event -> event.getFormattedMessage().contains("task=a-1")
-                    && event.getFormattedMessage().contains("缺少归档文件「第01集.ass」")));
-            verify(openList, never()).downloadEpisode(any(), any(), anyString(), any(), any(), anyBoolean(), anyLong());
-            verifyNoInteractions(moviePilot);
-        } finally {
-            logger.detachAppender(logs);
-            logs.stop();
+        files.remove(cloud(a));
+        store.update(row(a, 1).key(), row -> row.progress(ARCHIVED, 0, 0, false, false, "a-1", null, null).verifiedArchive());
+        doAnswer(call -> {
+            tasks.put(cloud(a), List.of(tasks.get(cloud(a)).getFirst(), new OpenListTaskStore.Task().setId("replacement")
+                    .setName(item(a, 1).getReName()).setSavePath(cloud(a)).setCompleted(true).setSubmittedAt(1)));
+            files.put(cloud(a), List.of(video(cloud(a), item(a, 1).getReName() + ".mkv")));
+            return true;
+        }).when(openList).downloadEpisode(eq(a), any(), eq(cloud(a)), eq(torrent), isNull(), anyBoolean(), anyLong());
+        try (var aniUtil = mockStatic(AniUtil.class); var torrents = mockStatic(TorrentUtil.class);
+             var notifications = mockStatic(NotificationUtil.class)) {
+            torrents.when(() -> TorrentUtil.getTorrent(any(), any())).thenReturn(torrent);
+            drain(() -> completed(row(a, 1)));
+            assertEquals("replacement", row(a, 1).taskId());
+            verify(openList).downloadEpisode(eq(a), any(), eq(cloud(a)), eq(torrent), isNull(), anyBoolean(), anyLong());
         }
     }
 
@@ -319,7 +307,8 @@ class EpisodeImportServiceTest {
             service.process();
             assertTrue(row(a, 1).detail().contains(cloud(a)));
             assertTrue(row(a, 1).detail().contains("/115/Other"));
-            assertTrue(row(a, 1).detail().startsWith("准备 MoviePilot 请求失败"));
+            assertTrue(row(a, 1).detail().startsWith("下载路径配置不匹配"));
+            verify(openList, never()).checkEpisodeArchive(anyString(), any());
             verifyNoInteractions(moviePilot);
         }
     }
@@ -338,18 +327,32 @@ class EpisodeImportServiceTest {
         when(downloads.getDownloadPath(a)).thenReturn(currentDirectory);
         var relocated = new OpenListFileInfo().setPath(currentDirectory).setName("药屋少女的呢喃 - S03E05 - 第 5 集.mp4")
                 .setSize(353871055L).setIsDir(false);
-        when(openList.findRelocatedEpisodeVideo(eq(currentDirectory), any(), eq(task))).thenAnswer(call -> {
-            Predicate<String> match = call.getArgument(1);
-            assertFalse(match.test("药屋少女的呢喃 - S03E06.mp4"));
-            return match.test(relocated.getName()) ? java.util.Optional.of(relocated) : java.util.Optional.empty();
-        });
+        files.put(currentDirectory, List.of(relocated, video(currentDirectory, "药屋少女的呢喃 - S03E06.mp4")));
         try (var aniUtil = mockStatic(AniUtil.class); var notifications = mockStatic(NotificationUtil.class)) {
+            service.process();
+            assertEquals(FAILED, store.get(key).status());
             service.requestRetry(a, 5);
             drain(() -> store.get(key).status() == STRM_READY);
             assertTrue(store.get(key).strm().endsWith("S03E05 - 第 5 集.strm"));
             verify(moviePilot).generate(any(), argThat(plan -> plan.files().getFirst().get("pan_path").equals(
                     "/Media/Animation/Link/药屋少女的呢喃 (2023)/Season 3/药屋少女的呢喃 - S03E05 - 第 5 集.mp4")));
-            verify(openList, never()).downloadEpisode(any(), any(), anyString(), any(), any(), anyBoolean(), anyLong());
+            verify(openList, never()).downloadEpisode(any(), any(), anyString(), any(), nullable(String.class), anyBoolean(), anyLong());
+            verify(openList, never()).checkEpisodeArchive(eq(oldDirectory), any());
+        }
+    }
+
+    @Test
+    void cachedTorrentIdentifiesAnUnrenamedVideoWithoutDownloadingAgain() throws Exception {
+        Ani a = seed("a", "番剧 A", 1);
+        Files.writeString(torrent.toPath(), "d4:infod6:lengthi100e4:name6:01.mkv6:pieces20:00000000000000000000ee");
+        files.put(cloud(a), List.of(video(cloud(a), "01.mkv")));
+        try (var aniUtil = mockStatic(AniUtil.class); var torrents = mockStatic(TorrentUtil.class);
+             var notifications = mockStatic(NotificationUtil.class)) {
+            torrents.when(() -> TorrentUtil.getTorrent(any(), any())).thenReturn(torrent);
+            drain(() -> completed(row(a, 1)));
+            verify(moviePilot).generate(any(), argThat(plan -> (cloud(a).substring("/115".length()) + "/01.mkv")
+                    .equals(plan.files().getFirst().get("pan_path"))));
+            verify(openList, never()).downloadEpisode(any(), any(), anyString(), any(), nullable(String.class), anyBoolean(), anyLong());
         }
     }
 
@@ -358,6 +361,7 @@ class EpisodeImportServiceTest {
         Ani a = seed("a", "番剧 A", 1);
         String oldDirectory = cloud(a).replace("/Link/", "/Normal/");
         store.discover(a.getId(), 1, oldDirectory, List.of(item(a, 1)));
+        when(downloads.getDownloadPath(a)).thenReturn(oldDirectory);
         try (var aniUtil = mockStatic(AniUtil.class); var torrents = mockStatic(TorrentUtil.class);
              var notifications = mockStatic(NotificationUtil.class)) {
             torrents.when(() -> TorrentUtil.getTorrent(any(), any())).thenReturn(torrent);
@@ -365,10 +369,141 @@ class EpisodeImportServiceTest {
             assertEquals(FAILED, row(a, 1).status());
             assertTrue(row(a, 1).detail().contains("下载路径配置不匹配"));
             assertTrue(order.isEmpty());
+            when(downloads.getDownloadPath(a)).thenReturn(cloud(a));
             service.requestRetry(a, 1);
-            assertEquals(cloud(a), row(a, 1).savePath());
             drain(() -> completed(row(a, 1)));
+            assertEquals(cloud(a), row(a, 1).savePath());
             assertEquals(List.of("a:1"), order);
+        }
+    }
+
+    @Test
+    void changedPathIgnoresOldArchiveAndRestartsBothRetryBudgets() throws Exception {
+        Ani a = seed("a", "番剧 A", 1);
+        archive(a, item(a, 1));
+        String target = cloud(a).replace("/Season 1", "/新目录/Season 1");
+        store.update(row(a, 1).key(), row -> row.downloadAttempt(1).downloadAttempt(2).generationAttempt(3, null)
+                .progress(ARCHIVED, 0, 0, false, false, "a-1", null, null));
+        when(downloads.getDownloadPath(a)).thenReturn(target);
+        doAnswer(call -> {
+            files.put(target, List.of(video(target, item(a, 1).getReName() + ".mkv")));
+            return true;
+        }).when(openList).downloadEpisode(eq(a), any(), eq(target), eq(torrent), isNull(), eq(false), anyLong());
+        try (var aniUtil = mockStatic(AniUtil.class); var torrents = mockStatic(TorrentUtil.class);
+             var notifications = mockStatic(NotificationUtil.class)) {
+            torrents.when(() -> TorrentUtil.getTorrent(any(), any())).thenReturn(torrent);
+            drain(() -> completed(row(a, 1)));
+            assertEquals(target, row(a, 1).savePath());
+            assertEquals(1, row(a, 1).downloadAttempts());
+            assertEquals(1, row(a, 1).strmAttempts());
+            verify(openList, never()).checkEpisodeArchive(eq(cloud(a)), any());
+            verify(openList).downloadEpisode(eq(a), any(), eq(target), eq(torrent), isNull(), eq(false), anyLong());
+            verify(moviePilot).generate(any(), argThat(plan -> plan.files().getFirst().get("pan_path").toString().contains("/新目录/")));
+        }
+    }
+
+    @Test
+    void resumedOldDownloadFinishesBeforeLookingOnlyInNewDirectory() throws Exception {
+        Ani a = seed("a", "番剧 A", 1);
+        String oldPath = cloud(a);
+        String target = oldPath.replace("/Season 1", "/新目录/Season 1");
+        var running = new OpenListTaskStore.Task().setId("old-running").setSavePath(oldPath)
+                .setName(item(a, 1).getReName()).setState("Running");
+        tasks.put(oldPath, List.of(running));
+        store.update(row(a, 1).key(), row -> row.downloadAttempt(1).downloadAttempt(2).downloadAttempt(3)
+                .downloadAttempt(System.currentTimeMillis())
+                .progress(DOWNLOADING, System.currentTimeMillis(), 0, false, false, running.getId(), null, null));
+        when(downloads.getDownloadPath(a)).thenReturn(target);
+        files.put(target, List.of(video(target, item(a, 1).getReName() + ".mkv")));
+        doAnswer(call -> {
+            verify(openList, never()).checkEpisodeArchive(anyString(), any());
+            verifyNoInteractions(moviePilot);
+            running.setCompleted(true);
+            return true;
+        }).when(openList).downloadEpisode(eq(a), any(), eq(oldPath), eq(torrent), eq(running.getId()), eq(false), anyLong());
+        try (var aniUtil = mockStatic(AniUtil.class); var torrents = mockStatic(TorrentUtil.class);
+             var notifications = mockStatic(NotificationUtil.class)) {
+            torrents.when(() -> TorrentUtil.getTorrent(any(), any())).thenReturn(torrent);
+            drain(() -> completed(row(a, 1)));
+            verify(openList, times(1)).downloadEpisode(any(), any(), anyString(), any(), nullable(String.class), anyBoolean(), anyLong());
+            verify(openList, never()).checkEpisodeArchive(eq(oldPath), any());
+            assertEquals(0, row(a, 1).downloadAttempts());
+            assertEquals(target, row(a, 1).savePath());
+        }
+    }
+
+    @Test
+    void equivalentPathDoesNotResetAttempts() throws Exception {
+        Ani a = seed("a", "番剧 A", 1);
+        store.update(row(a, 1).key(), row -> row.downloadAttempt(1).downloadAttempt(2)
+                .progress(QUEUED, 0, 0, false, false, null, null, null));
+        when(downloads.getDownloadPath(a)).thenReturn(cloud(a).replace("/Season 1", "//Season 1/"));
+        files.put(cloud(a), List.of(video(cloud(a), item(a, 1).getReName() + ".mkv")));
+        try (var aniUtil = mockStatic(AniUtil.class); var notifications = mockStatic(NotificationUtil.class)) {
+            drain(() -> completed(row(a, 1)));
+            assertEquals(2, row(a, 1).downloadAttempts());
+            assertEquals(cloud(a), row(a, 1).savePath());
+            verify(openList, never()).downloadEpisode(any(), any(), anyString(), any(), nullable(String.class), anyBoolean(), anyLong());
+        }
+    }
+
+    @Test
+    void changedPathKeepsWaitingForSubmittedGenerationAndAcceptsItsOutput() throws Exception {
+        Ani a = seed("a", "番剧 A", 1);
+        archive(a, item(a, 1));
+        var requested = new CountDownLatch(1);
+        doAnswer(call -> { requested.countDown(); return null; }).when(moviePilot).generate(any(), any());
+        try (var aniUtil = mockStatic(AniUtil.class); var notifications = mockStatic(NotificationUtil.class)) {
+            service.process();
+            assertTrue(requested.await(2, TimeUnit.SECONDS));
+            String expected = row(a, 1).strm();
+            String target = cloud(a).replace("/Season 1", "/新目录/Season 1");
+            when(downloads.getDownloadPath(a)).thenReturn(target);
+            service.process();
+            assertEquals(GENERATING, row(a, 1).status());
+            write(expected);
+            service.process();
+            assertEquals(STRM_READY, row(a, 1).status());
+            assertEquals(expected, row(a, 1).strm());
+            verify(moviePilot, times(1)).generate(any(), any());
+            verify(openList, never()).checkEpisodeArchive(eq(target), any());
+            verify(openList, never()).downloadEpisode(any(), any(), anyString(), any(), nullable(String.class), anyBoolean(), anyLong());
+        }
+    }
+
+    @Test
+    void timeoutOnFourthAttemptStillUsesNewPathAndFreshBudget() throws Exception {
+        Ani a = seed("a", "番剧 A", 1);
+        String target = cloud(a).replace("/Season 1", "/新目录/Season 1");
+        store.update(row(a, 1).key(), row -> row.generationAttempt(1, null).generationAttempt(2, null)
+                .generationAttempt(3, null).generationAttempt(4, "番剧 A/Season 1/番剧 A - S01E01.strm"));
+        when(downloads.getDownloadPath(a)).thenReturn(target);
+        files.put(target, List.of(video(target, item(a, 1).getReName() + ".mkv")));
+        try (var aniUtil = mockStatic(AniUtil.class); var notifications = mockStatic(NotificationUtil.class)) {
+            drain(() -> completed(row(a, 1)));
+            assertEquals(1, row(a, 1).strmAttempts());
+            assertEquals(target, row(a, 1).savePath());
+            verify(openList, never()).checkEpisodeArchive(eq(cloud(a)), any());
+        }
+    }
+
+    @Test
+    void directoryReadFailureAndAmbiguousMatchesNeverSubmitDownloads() {
+        Ani a = seed("a", "番剧 A", 1);
+        String fullHd = item(a, 1).getReName() + " - 1080p.mkv";
+        String ultraHd = item(a, 1).getReName() + " - 4K.mkv";
+        when(openList.checkEpisodeArchive(eq(cloud(a)), any()))
+                .thenThrow(new IllegalStateException("permission denied"))
+                .thenReturn(new OpenList.EpisodeArchive(cloud(a), List.of(video(cloud(a), fullHd), video(cloud(a), ultraHd)), null));
+        try (var aniUtil = mockStatic(AniUtil.class); var notifications = mockStatic(NotificationUtil.class)) {
+            service.process();
+            assertTrue(row(a, 1).detail().contains("permission denied"));
+            service.process();
+            assertEquals(FAILED, row(a, 1).status());
+            assertTrue(row(a, 1).detail().contains(fullHd));
+            assertTrue(row(a, 1).detail().contains(ultraHd));
+            verify(openList, never()).downloadEpisode(any(), any(), anyString(), any(), nullable(String.class), anyBoolean(), anyLong());
+            verifyNoInteractions(moviePilot);
         }
     }
 
@@ -383,7 +518,7 @@ class EpisodeImportServiceTest {
             entered.countDown();
             assertTrue(release.await(2, TimeUnit.SECONDS));
             return new OpenList.EpisodeArchive(cloud(a), files.get(cloud(a)), null);
-        }).when(openList).checkEpisodeArchive(eq(cloud(a)), any(), nullable(OpenListTaskStore.Task.class));
+        }).when(openList).checkEpisodeArchive(eq(cloud(a)), any());
         var worker = Thread.ofVirtual().start(service::process);
         try {
             assertTrue(entered.await(2, TimeUnit.SECONDS));
@@ -446,6 +581,10 @@ class EpisodeImportServiceTest {
     private static Item item(Ani ani, int episode) {
         return new Item().setEpisode((double) episode).setInfoHash(ani.getId() + "-hash-" + episode)
                 .setReName(ani.getTitle() + " - S01E%02d".formatted(episode));
+    }
+
+    private static OpenListFileInfo video(String path, String name) {
+        return new OpenListFileInfo().setPath(path).setName(name).setSize(1024L).setIsDir(false);
     }
 
     private static String cloud(Ani ani) { return "/115/Media/Animation/Link/" + ani.getTitle() + "/Season 1"; }

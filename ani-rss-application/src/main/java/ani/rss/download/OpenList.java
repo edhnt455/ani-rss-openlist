@@ -226,8 +226,7 @@ public class OpenList implements BaseDownload {
     }
 
     public long activeUnmanagedTasks() {
-        return taskStore.list().stream().filter(task -> !managed(task) && !task.isCompleted())
-                .filter(task -> !List.of("Failed", "Canceled", "Error").contains(task.getState())).count();
+        return taskStore.list().stream().filter(task -> !managed(task) && task.inFlight()).count();
     }
 
     private boolean managed(OpenListTaskStore.Task task) {
@@ -236,73 +235,15 @@ public class OpenList implements BaseDownload {
 
     public record EpisodeArchive(String path, List<OpenListFileInfo> videos, String problem) {}
 
-    public EpisodeArchive checkEpisodeArchive(String savePath, Predicate<String> matches, OpenListTaskStore.Task task) {
-        String path = cloudPath(task == null ? savePath : task.getSavePath());
-        List<OpenListFileInfo> files;
-        try {
-            files = openListUtil.fsListChecked(path, true);
-        } catch (IllegalStateException e) {
-            if (cloudDirectoryMissing(e)) return new EpisodeArchive(path, List.of(), "OpenList 归档目录不存在");
-            throw e;
-        }
-        if (task != null) {
-            var expected = archivePlan(task);
-            if (!expected.isEmpty()) {
-                List<OpenListFileInfo> videos = new ArrayList<>();
-                for (var entry : expected.entrySet()) {
-                    String name = entry.getKey();
-                    var found = files.stream().filter(file -> name.equals(file.getName())).toList();
-                    if (found.isEmpty()) return new EpisodeArchive(path, List.of(), "缺少归档文件「" + name + "」");
-                    if (found.size() > 1) return new EpisodeArchive(path, List.of(), "存在多份同名归档文件「" + name + "」");
-                    OpenListFileInfo file = found.getFirst();
-                    if (!Boolean.FALSE.equals(file.getIsDir())) {
-                        return new EpisodeArchive(path, List.of(), "归档路径没有返回普通文件「" + name + "」");
-                    }
-                    if (file.getSize() == null || file.getSize() <= 0) {
-                        return new EpisodeArchive(path, List.of(), "归档文件大小无效「" + name + "」：" + file.getSize());
-                    }
-                    if (entry.getValue() != null && !Objects.equals(entry.getValue(), file.getSize())) {
-                        return new EpisodeArchive(path, List.of(), "归档文件大小不符「" + name + "」，预期 "
-                                + entry.getValue() + " 字节，实际 " + file.getSize() + " 字节");
-                    }
-                    if (FileUtils.isVideoFormat(name)) videos.add(file.setPath(path));
-                }
-                return new EpisodeArchive(path, List.copyOf(videos), videos.isEmpty() ? "归档计划没有可用的视频文件" : null);
-            }
-            if (!task.isCompleted()) return new EpisodeArchive(path, List.of(), "下载任务尚未归档，且没有可核对的文件计划");
-        }
-        var videos = files.stream().filter(file -> Boolean.FALSE.equals(file.getIsDir()) && FileUtils.isVideoFormat(file.getName()))
+    public EpisodeArchive checkEpisodeArchive(String savePath, Predicate<String> matches) {
+        String path = cloudPath(savePath);
+        var videos = cloudFiles(path).stream().filter(file -> !Boolean.TRUE.equals(file.getIsDir()) && FileUtils.isVideoFormat(file.getName()))
                 .filter(file -> matches.test(file.getName())).toList();
-        var usable = videos.stream().filter(file -> file.getSize() != null && file.getSize() > 0)
+        var usable = videos.stream().filter(file -> Boolean.FALSE.equals(file.getIsDir()) && file.getSize() != null && file.getSize() > 0)
                 .map(file -> file.setPath(path)).toList();
-        String problem = usable.isEmpty()
-                ? videos.isEmpty() ? "未找到与本集匹配的视频" : "匹配的视频大小无效「" + videos.getFirst().getName() + "」"
-                : null;
+        String problem = usable.isEmpty() && !videos.isEmpty()
+                ? "无法核验视频类型或大小「" + videos.getFirst().getName() + "」" : null;
         return new EpisodeArchive(path, usable, problem);
-    }
-
-    public Optional<OpenListFileInfo> findRelocatedEpisodeVideo(String directory, Predicate<String> matches,
-                                                               OpenListTaskStore.Task task) {
-        if (!task.isCompleted()) return Optional.empty();
-        var videos = archivePlan(task).entrySet().stream().filter(entry -> FileUtils.isVideoFormat(entry.getKey())).toList();
-        if (videos.size() != 1) return Optional.empty();
-        var expected = videos.getFirst();
-        if (expected.getValue() == null || expected.getValue() <= 0) return Optional.empty();
-
-        String path = cloudPath(directory);
-        var candidates = cloudFiles(path).stream().filter(file -> Boolean.FALSE.equals(file.getIsDir()))
-                .filter(file -> FileUtils.isVideoFormat(file.getName()) && expected.getValue().equals(file.getSize()))
-                .filter(file -> expected.getKey().equals(file.getName()) || matches.test(file.getName())).toList();
-        return candidates.size() == 1 ? Optional.of(candidates.getFirst().setPath(path)) : Optional.empty();
-    }
-
-    private static Map<String, Long> archivePlan(OpenListTaskStore.Task task) {
-        var expected = new LinkedHashMap<String, Long>();
-        task.getFiles().forEach(name -> expected.put(name, task.getFileSizes().get(name)));
-        if (expected.isEmpty()) {
-            task.getOrdinaryFiles().forEach(entry -> expected.put(entry.getTarget(), entry.getLength()));
-        }
-        return expected;
     }
 
     private List<OpenListFileInfo> cloudFiles(String path) {
@@ -335,7 +276,8 @@ public class OpenList implements BaseDownload {
         String tid = existingId;
         try {
             for (OpenListTaskStore.Task existing : managed ? episodeTasks(savePath) : taskStore.list()) {
-                if (tid == null && torrentFile != null && FileUtil.mainName(torrentFile).equals(existing.getHash())) {
+                if (tid == null && torrentFile != null && (!managed || existing.inFlight())
+                        && FileUtil.mainName(torrentFile).equals(existing.getHash())) {
                     log.info("OpenList 任务已存在: {}", reName);
                     tid = existing.getId();
                     break;
@@ -414,7 +356,10 @@ public class OpenList implements BaseDownload {
                     if (current.isCompleted() || recoverTask(tid)) return true;
                 } catch (Exception e) {
                     log.warn("OpenList 文件核对待重试 {}: {}", tid, e.getMessage());
-                    if (System.currentTimeMillis() >= deadline) return downloadFailed(tid);
+                    if (System.currentTimeMillis() >= deadline) {
+                        taskStore.failed(tid, "下载超时");
+                        return downloadFailed(tid);
+                    }
                     ThreadUtil.sleep(2000);
                     continue;
                 }

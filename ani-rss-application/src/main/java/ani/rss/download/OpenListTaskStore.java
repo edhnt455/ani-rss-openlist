@@ -39,7 +39,9 @@ public class OpenListTaskStore {
     public synchronized void submitted(Task task) {
         tasks.values().removeIf(existing ->
                 Objects.equals(existing.getHash(), task.getHash())
-                        && (!task.isManagedEpisode() || Objects.equals(existing.getSavePath(), task.getSavePath())));
+                        && (!task.isManagedEpisode() || !existing.isCompleted()
+                        && existing.getCollectionNotification() == null && existing.getCollectionFiles().isEmpty()
+                        && Objects.equals(existing.getSavePath(), task.getSavePath())));
         tasks.put(task.getId(), copy(task));
         save();
     }
@@ -295,5 +297,10 @@ public class OpenListTaskStore {
         private String state = OpenListTaskInfo.State.Pending.name();
         private String error;
         private boolean completed;
+
+        public boolean inFlight() {
+            return !completed && !OpenListTaskInfo.State.Failed.name().equals(state)
+                    && !OpenListTaskInfo.State.Error.name().equals(state) && !OpenListTaskInfo.State.Canceled.name().equals(state);
+        }
     }
 }

@@ -201,12 +201,15 @@ public class OpenListUtil {
                         requireSuccess(res, "fs/list");
                         JsonObject jsonObject = GsonStatic.fromJson(res.body(), JsonObject.class);
                         JsonElement data = jsonObject.get("data");
-                        if (Objects.isNull(data) || data.isJsonNull()) {
-                            return List.of();
+                        if (data == null || !data.isJsonObject()) {
+                            throw new IllegalStateException("OpenList fs/list: missing directory data");
                         }
                         JsonElement content = data.getAsJsonObject()
                                 .get("content");
-                        if (Objects.isNull(content) || content.isJsonNull()) {
+                        if (content == null) {
+                            throw new IllegalStateException("OpenList fs/list: missing directory content");
+                        }
+                        if (content.isJsonNull()) {
                             return List.of();
                         }
                         List<OpenListFileInfo> infos = GsonStatic.fromJsonList(content.getAsJsonArray(), OpenListFileInfo.class);

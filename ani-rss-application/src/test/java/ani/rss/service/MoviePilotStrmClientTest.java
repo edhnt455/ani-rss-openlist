@@ -61,6 +61,22 @@ class MoviePilotStrmClientTest {
     void tearDown() { if (server != null) server.stop(0); }
 
     @Test
+    void openListSaveTemplateUsesMediaRootAsPrefix() {
+        config.setDownloadToolType("OpenList").setOpenListStrmCloudRoot("/115/Media/Animation/Link/");
+        assertEquals("/115/Media/Animation/Link/${title}/Season ${season}",
+                MoviePilotStrmClient.withMediaRoot(config, "/${title}/Season ${season}"));
+        assertEquals("/115/Media/Animation/Link/${title}",
+                MoviePilotStrmClient.withMediaRoot(config, "${title}"));
+        assertEquals("/115/Media/Animation/Link/115/Media/Animation/Link/${title}/Season ${season}",
+                MoviePilotStrmClient.withMediaRoot(config, "/115/Media/Animation/Link/${title}/Season ${season}"));
+        assertEquals("/115/Media/Animation/Link/115/Media/Animation/Normal/${title}/Season ${season}",
+                MoviePilotStrmClient.withMediaRoot(config, "/115/Media/Animation/Normal/${title}/Season ${season}"));
+        config.setDownloadToolType("qBittorrent");
+        assertEquals("/${title}/Season ${season}",
+                MoviePilotStrmClient.withMediaRoot(config, "/${title}/Season ${season}"));
+    }
+
+    @Test
     void sendsActual115PathAndSharedAbsoluteOutputWithFlagsInsideFileItem() {
         var plan = MoviePilotStrmClient.plan(config, List.of(video("/115/Media/Animation/Link/番剧 A/Season 1", "番剧 A - S01E01.mkv")));
         client.generate(config, plan);

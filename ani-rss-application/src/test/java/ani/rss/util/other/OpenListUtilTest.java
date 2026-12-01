@@ -112,6 +112,18 @@ class OpenListUtilTest {
         assertEquals("tid=move-1", query.get());
     }
 
+    @Test
+    void emptyDirectoryIsDistinguishableFromMissingListingData() throws IOException {
+        OpenListUtil api = api();
+        AtomicReference<String> json = new AtomicReference<>("{\"code\":200,\"data\":{\"content\":null}}");
+        server.createContext("/api/fs/list", exchange -> reply(exchange, json.get()));
+        assertTrue(api.fsListChecked("/link", true).isEmpty());
+        json.set("{\"code\":200,\"data\":null}");
+        assertThrows(IllegalStateException.class, () -> api.fsListChecked("/link", true));
+        json.set("{\"code\":200,\"data\":{}}");
+        assertThrows(IllegalStateException.class, () -> api.fsListChecked("/link", true));
+    }
+
     private static void reply(HttpExchange exchange, String json) throws IOException {
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "application/json");

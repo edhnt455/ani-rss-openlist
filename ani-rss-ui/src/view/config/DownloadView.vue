@@ -143,7 +143,14 @@
         <h3>保存与清理</h3>
       </div>
       <SettingsItem label="保存位置">
-        <el-input v-model.trim="props.config['downloadPathTemplate']"/>
+        <el-input v-if="openListSave" v-model.trim="props.config.downloadPathTemplate"
+                  placeholder="/${title}/Season ${season}">
+          <template #prepend>{{ openListRootLabel }}</template>
+        </el-input>
+        <el-input v-else v-model.trim="props.config['downloadPathTemplate']"/>
+        <el-text v-if="openListSave" size="small" type="info">
+          只填写媒体根目录后面的部分，例如 /${title}/Season ${season}
+        </el-text>
         <div class="full-width margin-top-4" v-if="!testPathTemplate(props.config['downloadPathTemplate'])">
           <el-alert
               type="warning"
@@ -157,7 +164,14 @@
         </div>
       </SettingsItem>
       <SettingsItem label="剧场版保存位置">
-        <el-input v-model.trim="props.config['ovaDownloadPathTemplate']"/>
+        <el-input v-if="openListSave" v-model.trim="props.config.ovaDownloadPathTemplate"
+                  placeholder="/${title}">
+          <template #prepend>{{ openListRootLabel }}</template>
+        </el-input>
+        <el-input v-else v-model.trim="props.config['ovaDownloadPathTemplate']"/>
+        <el-text v-if="openListSave" size="small" type="info">
+          同样只填写媒体根目录后面的部分，例如 /${title}
+        </el-text>
         <div class="full-width margin-top-4" v-if="!testPathTemplate(props.config['ovaDownloadPathTemplate'])">
           <el-alert
               type="warning"
@@ -256,7 +270,7 @@
 <script setup>
 import SettingsItem from "@/view/custom/SettingsItem.vue";
 import OpenListImportSettings from "@/view/config/download/OpenListImportSettings.vue";
-import {ref} from "vue";
+import {computed, ref} from "vue";
 import {ElMessage, ElText} from "element-plus";
 import {Key, User} from "@element-plus/icons-vue";
 import qBittorrentView from "@/view/config/download/qBittorrentView.vue";
@@ -306,6 +320,12 @@ const downloadLoginTest = () => {
 let testPathTemplate = (path) => {
   return new RegExp('\\$\{[A-z]+\}').test(path);
 }
+
+let openListRoot = computed(() => (props.config.openListStrmCloudRoot || '').replace(/\\/g, '/').replace(/\/+$/, ''))
+
+let openListRootLabel = computed(() => openListRoot.value || '/115/Media/Animation/Link')
+
+let openListSave = computed(() => props.config.downloadToolType === 'OpenList' && openListRoot.value)
 
 let activeName = ref([])
 
