@@ -1,0 +1,244 @@
+name: Sync ANI-RSS upstream
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '仅试合并与验证，不推送分支、创建 PR 或发布'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ani-rss-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'edhnt455/ani-rss-openlist' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      plan: ${{ steps.merge.outputs.plan }}
+      state: ${{ steps.merge.outputs.state }}
+      candidate: ${{ steps.merge.outputs.candidate }}
+      artifact_id: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find and prepare the latest stable release
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/scripts/sync_upstream.py prepare "$RUNNER_TEMP/candidate.bundle" \
+            --report "$RUNNER_TEMP/upstream-conflict.txt"
+      - name: Save the candidate commit
+        id: bundle
+        if: steps.merge.outputs.state == 'candidate'
+        uses: actions/upload-artifact@v7
+        with:
+          name: upstream-candidate-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate.bundle
+          if-no-files-found: error
+          retention-days: 7
+      - name: Save the conflict report
+        if: steps.merge.outputs.state == 'conflict'
+        uses: actions/upload-artifact@v7
+        with:
+          name: upstream-conflict-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/upstream-conflict.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    needs: prepare
+    if: needs.prepare.outputs.state == 'candidate'
+    uses: ./.github/workflows/verify-upstream-sync.yml
+    with:
+      candidate: ${{ needs.prepare.outputs.candidate }}
+      artifact_id: ${{ needs.prepare.outputs.artifact_id }}
+      log_name: upstream-build
+
+  publish:
+    needs: [prepare, verify]
+    if: ${{ !inputs.dry_run && needs.verify.outputs.passed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact_id }}
+          path: ${{ runner.temp }}/upstream-bundle
+      - name: Push verified main commit and ACR tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_PLAN: ${{ needs.prepare.outputs.plan }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+        run: |
+          gh auth setup-git
+          python3 .github/scripts/sync_upstream.py publish "$RUNNER_TEMP/upstream-bundle/candidate.bundle"
+
+  repair:
+    needs: [prepare, verify]
+    if: >-
+      !cancelled() && !inputs.dry_run && needs.prepare.result == 'success' &&
+      (needs.prepare.outputs.state == 'conflict' || needs.verify.outputs.log_artifact_id != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      candidate: ${{ steps.repair.outputs.candidate }}
+      artifact_id: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        if: needs.verify.outputs.build_failed == 'true'
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact_id }}
+          path: ${{ runner.temp }}/upstream-bundle
+      - uses: actions/download-artifact@v8
+        if: needs.verify.outputs.log_artifact_id != ''
+        with:
+          artifact-ids: ${{ needs.verify.outputs.log_artifact_id }}
+          path: ${{ runner.temp }}/upstream-log
+      - name: Prepare an AI proposal for review
+        id: repair
+        env:
+          SYNC_PLAN: ${{ needs.prepare.outputs.plan }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+        run: |
+          python3 .github/scripts/repair_upstream.py "$RUNNER_TEMP/repaired/candidate.bundle" \
+            --candidate-bundle "$RUNNER_TEMP/upstream-bundle/candidate.bundle" \
+            --build-log "$RUNNER_TEMP/upstream-log/upstream-build.log"
+      - name: Save the proposed repair
+        id: bundle
+        if: steps.repair.outputs.candidate != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: upstream-repair-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/repaired/candidate.bundle
+          if-no-files-found: error
+          retention-days: 7
+
+  verify-repair:
+    needs: repair
+    if: needs.repair.outputs.artifact_id != ''
+    uses: ./.github/workflows/verify-upstream-sync.yml
+    with:
+      candidate: ${{ needs.repair.outputs.candidate }}
+      artifact_id: ${{ needs.repair.outputs.artifact_id }}
+      log_name: upstream-repair-build
+
+  review:
+    needs: [prepare, verify, repair, verify-repair]
+    if: >-
+      !cancelled() && !inputs.dry_run &&
+      (needs.prepare.outputs.state == 'review-existing' || needs.repair.outputs.artifact_id != '' ||
+      needs.verify.outputs.build_failed == 'true' || needs.verify.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      opened: ${{ steps.pr.outputs.opened }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        if: needs.prepare.outputs.state != 'review-existing'
+        with:
+          artifact-ids: ${{ needs.repair.outputs.artifact_id || needs.prepare.outputs.artifact_id }}
+          path: ${{ runner.temp }}/upstream-bundle
+      - name: Open a draft pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_PLAN: ${{ needs.prepare.outputs.plan }}
+          CANDIDATE: ${{ needs.repair.outputs.artifact_id != '' && needs.repair.outputs.candidate || needs.prepare.outputs.candidate }}
+          VERIFICATION: >-
+            ${{ needs.verify-repair.outputs.passed == 'true' && 'AI 候选通过全量测试和打包' ||
+              needs.repair.outputs.artifact_id != '' && 'AI 候选未通过完整验证，请查看日志' ||
+              needs.prepare.outputs.state == 'review-existing' && '请核对该审查分支及首次同步记录' || '原始合并候选未通过完整验证' }}
+        run: |
+          gh auth setup-git
+          python3 .github/scripts/sync_upstream.py review "$RUNNER_TEMP/upstream-bundle/candidate.bundle"
+
+  notify:
+    needs: [prepare, verify, publish, repair, review]
+    if: >-
+      !cancelled() &&
+      (needs.publish.result == 'success' || needs.publish.result == 'failure' ||
+      needs.review.outputs.opened == 'true' || needs.review.result == 'failure' ||
+      needs.prepare.result == 'failure' || needs.prepare.outputs.state == 'conflict' ||
+      needs.verify.result == 'failure' || needs.verify.outputs.build_failed == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Send optional Bark notification
+        if: ${{ !inputs.dry_run }}
+        env:
+          BARK_URL: ${{ secrets.BARK_URL }}
+          SYNC_PLAN: ${{ needs.prepare.outputs.plan }}
+          PUBLISHED: ${{ needs.publish.result == 'success' }}
+          REVIEW_OPENED: ${{ needs.review.outputs.opened }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ -z "$BARK_URL" ]]; then exit 0; fi
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          plan = json.loads(os.environ['SYNC_PLAN'] or '{}')
+          tag = plan.get('tag', '')
+          title = 'ANI-RSS OpenList 上游同步'
+          if os.environ['PUBLISHED'] == 'true':
+              body = f"已合并 {tag}，已推送 release-v{plan['version']} 触发 ACR 构建。"
+          elif os.environ['REVIEW_OPENED'] == 'true':
+              body = f'上游 {tag} 已创建待审 PR，请查看运行记录。'
+          else:
+              body = f'上游 {tag} 同步需要处理，请查看运行记录。'
+          data = json.dumps({'title': title, 'body': body, 'group': 'ANI-RSS OpenList',
+                             'url': os.environ['RUN_URL']}).encode()
+          try:
+              request = urllib.request.Request(os.environ['BARK_URL'], data=data,
+                                               headers={'Content-Type': 'application/json'})
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  if json.load(response).get('code') != 200:
+                      print('::warning::Bark returned an unsuccessful response')
+          except (OSError, ValueError):
+              print('::warning::Could not send Bark notification')
+          PY
+      - name: Flag candidates that still need attention
+        if: >-
+          needs.review.result == 'skipped' &&
+          (needs.prepare.outputs.state == 'conflict' || needs.verify.outputs.build_failed == 'true')
+        run: |
+          echo '::error::候选未通过合并或构建检查，请查看运行摘要和报告。'
+          exit 1

@@ -38,7 +38,7 @@
 
 推送更新到 `main` 时，`OpenList check` 自动运行，先跑 OpenList 相关测试，再执行 `mvn package -DskipTests` 确认能编译打包。两步都通过后，推送 `release-v<版本>`。这个版本已经发布过时，补丁号加一并提交新版本，再推送新标签。已有标签不移动。当前代码版本 `3.3.3`，发布时对应 `release-v3.3.3` 和 `registry.cn-hangzhou.aliyuncs.com/skyhook-image/ani-rss-openlist:3.3.3`。规则见 [Docker 镜像说明](docker/README.md)。
 
-**上游自动同步已关闭。** 不再定时跟随上游、自动创建同步 PR 或自动合并。仅在仓库所有者明确要求时手动获取选定的上游正式版本，优先保留 OpenList 功能，修复冲突并验证合集等回归后再合并。云端维护定时任务也已暂停，不会因空轮询消耗 Codex 额度。
+**上游自动同步。** GitHub Actions 每 6 小时检查 `wushuo894/ani-rss` 的最新正式 Release。无冲突或可按固定规则解决的版本，通过全量测试和打包后自动合入 `main`，推送发布标签触发 ACR。需要 AI 修复的改动进入待审 PR。启用方式、试运行和失败处理见 [上游同步说明](docs/upstream-sync.md)。
 
 OpenList 没有通用的做种比率、上传限速与全局 Tracker API；这些 qBittorrent 功能无法在 OpenList 后端等价实现。上游文档适用于通用功能，OpenList 的差异以本仓库记录为准。
 

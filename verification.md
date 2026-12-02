@@ -122,3 +122,14 @@ mvn -o -B \
 未进行真实 NAS、115、OpenList、MoviePilot 或 Emby 联调，未推送远程或触发 ACR。实际下载、云端归档和 STRM 请求由现有回归测试及本地 HTTP 模拟覆盖，浏览器检查未提交下载任务。
 
 无新增环境变量、挂载调整或数据库迁移。升级前备份完整配置目录；旧桌面字段会在保存时移除。回退时停止新版，同时恢复旧镜像及升级前的配置目录，保留云端视频和 STRM。推送到 `main` 会启动现有检查及标签发布流程，应作为后续独立发布步骤。
+
+# 上游自动同步验证
+
+日期：2026-12-02。当前正式上游是 `v3.3.3`，该版本已同步，实际查询结束于无更新分支。
+
+- `actionlint v1.7.12` 检查仓库的 GitHub Actions 工作流通过。
+- `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts -p 'test_sync_upstream.py' -v` 的 4 项测试通过。临时 Git 仓库覆盖版本冲突及保留 fork CI、已有标签递增、校验候选提交、发布推送被拒绝时主分支不前进、AI 只进入草稿 PR，以及 PR 权限关闭后保留审查分支。
+- 将真实上游 `22f98c03` 再次合入合并前的 fork `3b22e654`，规则自动处理三份 POM、更新说明及上游 CI。合集页面的业务冲突保留给审查。
+- 在临时 Git 仓库创建基于真实 `v3.3.3` 的模拟新版，加载同一候选的 Git bundle 后构建。Maven 插件下载 Node 长时间无进展，改用本机 Node 26.14.0 和 pnpm 12.15.0 按锁文件离线安装，前端生产构建通过，Maven `package` 通过。后端 195 项测试全部通过，生成了可执行 JAR。
+
+所有推送和 PR 写操作使用临时仓库或模拟接口。远程 GitHub Actions、AI 服务及 ACR 未联调。远程仓库当前关闭 Actions 创建 PR 的权限，且未配置 `LLM_*` 和 `BARK_URL`。启用、试运行和修复路径见 [上游同步说明](docs/upstream-sync.md)。

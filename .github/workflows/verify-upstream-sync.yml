@@ -1,0 +1,78 @@
+name: Verify upstream sync candidate
+
+on:
+  workflow_call:
+    inputs:
+      candidate:
+        required: true
+        type: string
+      artifact_id:
+        required: true
+        type: string
+      log_name:
+        required: true
+        type: string
+    outputs:
+      passed:
+        value: ${{ jobs.verify.outputs.passed }}
+      build_failed:
+        value: ${{ jobs.verify.outputs.build_failed }}
+      log_artifact_id:
+        value: ${{ jobs.verify.outputs.log_artifact_id }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      passed: ${{ steps.package.outcome == 'success' }}
+      build_failed: ${{ steps.package.outcome == 'failure' }}
+      log_artifact_id: ${{ steps.logs.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ inputs.artifact_id }}
+          path: ${{ runner.temp }}/upstream-bundle
+      - name: Checkout the prepared commit
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+        run: python3 .github/scripts/sync_upstream.py checkout "$RUNNER_TEMP/upstream-bundle/candidate.bundle"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Run full tests and package
+        id: package
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mvn -B clean package 2>&1 | tee "$RUNNER_TEMP/upstream-build.log"
+          test -s ani-rss-application/target/ani-rss.jar
+          find ani-rss-application/target/surefire-reports -name 'TEST-*.xml' -print -quit | grep -q .
+      - name: Save failure log for review
+        id: logs
+        if: steps.package.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.log_name }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/upstream-build.log
+          retention-days: 7
+      - name: Report the verification result
+        if: steps.package.outcome == 'success' || steps.package.outcome == 'failure'
+        env:
+          PASSED: ${{ steps.package.outcome == 'success' }}
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          if [[ "$PASSED" == true ]]; then
+            printf '候选 `%s` 已通过全量测试和打包。\n' "$CANDIDATE" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '候选 `%s` 测试或打包失败，详见构建日志。\n' "$CANDIDATE" >> "$GITHUB_STEP_SUMMARY"
+          fi
