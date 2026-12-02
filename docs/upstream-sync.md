@@ -1,6 +1,8 @@
 # 上游自动同步
 
-`Sync ANI-RSS upstream` 在 `edhnt455/ani-rss-openlist` 的 `main` 上每 6 小时检查一次 GitHub 最新正式 Release。`.github/upstream-release.txt` 记录已同步的上游标签。上游没有更新时结束检查。发现新版本时解析标签对应的提交，以合并提交保留两边的历史。
+当前功能已暂停。`edhnt455/ani-rss-openlist` 的 `Sync ANI-RSS upstream` 已在 GitHub 禁用，配置中的定时触发已移除，仅保留手动入口和实现供以后恢复。以下记录工作流恢复后的行为和操作方式。
+
+工作流检查 GitHub 最新正式 Release。`.github/upstream-release.txt` 记录已同步的上游标签。上游没有更新时结束检查。发现新版本时解析标签对应的提交，以合并提交保留两边的历史。
 
 自动处理的范围包括三份 POM 的项目版本、发布说明和 `.github` 配置。POM 在统一版本后仍有冲突时进入人工审查。发布版本至少与当前 fork 和上游版本一样高，已有 `release-v<版本>` 标签时递增补丁号，验证开始前写入三份 POM 和发布文档。
 
@@ -8,7 +10,7 @@
 
 ## 启用和试运行
 
-1. 将工作流纳入远程 `main` 后，在仓库 **Actions → Sync ANI-RSS upstream** 确认工作流已启用。GitHub fork 的定时任务可能需要在这里启用。
+1. 需要恢复时，将当前配置纳入远程 `main`，在仓库 **Actions → Sync ANI-RSS upstream** 重新启用工作流。当前配置仅支持手动运行，如需定时检查，须重新添加 `schedule`。
 2. 点击 **Run workflow**，选择 `main`，保留默认的 `dry_run`。它会检查最新版本、试合并、测试和打包，并在 Actions 摘要显示结果。发现冲突可下载 `upstream-conflict-*`。试运行不调用 AI，不创建分支或标签。
 3. 要让 Action 创建待审 PR，在 **Settings → Actions → General → Workflow permissions** 启用 **Allow GitHub Actions to create and approve pull requests**。目前仓库此项为关闭。同步任务只使用创建草稿 PR 的权限。开启通过后，同步任务可从上次已经推送的审查分支补建 PR。[GitHub 仓库设置说明](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#preventing-github-actions-from-creating-or-approving-pull-requests)
 
@@ -24,4 +26,4 @@ AI 修复沿用 WonderBox 的三个仓库 Secret 名称 `LLM_BASE_URL`、`LLM_AP
 
 ## 暂停与回退
 
-可在 Actions 页面禁用 `Sync ANI-RSS upstream` 暂停定时同步。遇到需要人工处理的版本，先查看对应运行日志和 PR，再决定如何修正。已经发布的镜像按 [Docker 发布说明](../docker/README.md) 查看标签，实例回退时使用上一已验证镜像及升级前的完整配置备份。保留已经发布的 Git 标签便于追溯。
+可在 Actions 页面禁用 `Sync ANI-RSS upstream` 暂停整个同步工作流，当前已禁用。遇到需要人工处理的版本，先查看对应运行日志和 PR，再决定如何修正。已经发布的镜像按 [Docker 发布说明](../docker/README.md) 查看标签，实例回退时使用上一已验证镜像及升级前的完整配置备份。保留已经发布的 Git 标签便于追溯。
