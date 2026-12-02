@@ -36,7 +36,7 @@
 
 **下载任务清理：** WebUI 的“下载”页支持逐个“删除任务”；“失败”标签页可一键“清理失败任务”。这些操作只删除任务和记录，保留已下载文件及暂存目录，不会删除订阅或种子缓存。OpenList 后台已不存在的历史失败任务也可清理，无需手工修改 `openlist-tasks.json`。后台状态查询或删除失败时保留记录并提示重试；批量清理会跳过已恢复的任务。持续启用的订阅仍可能按原有规则发起后续下载。
 
-推送更新到 `main` 时，`OpenList check` 自动运行，先跑 OpenList 相关测试，再执行 `mvn package -DskipTests` 确认能编译打包。两步都通过后，推送 `release-v<版本>`。这个版本已经发布过时，补丁号加一并提交新版本，再推送新标签。已有标签不移动。当前代码版本 `3.3.3`，发布时对应 `release-v3.3.3` 和 `registry.cn-hangzhou.aliyuncs.com/skyhook-image/ani-rss-openlist:3.3.3`。规则见 [Docker 镜像说明](docker/README.md)。
+推送更新到 `main` 时，`OpenList check` 自动运行，先跑 OpenList 相关测试，再执行 `mvn package -DskipTests` 确认能编译打包。两步都通过后，推送 `release-v<版本>`。这个版本已经发布过时，补丁号加一并提交新版本，再推送新标签。已有标签不移动。当前代码版本 `3.3.4`，发布时对应 `release-v3.3.4` 和 `registry.cn-hangzhou.aliyuncs.com/skyhook-image/ani-rss-openlist:3.3.4`。规则见 [Docker 镜像说明](docker/README.md)。
 
 **上游自动同步。** GitHub Actions 每 6 小时检查 `wushuo894/ani-rss` 的最新正式 Release。无冲突或可按固定规则解决的版本，通过全量测试和打包后自动合入 `main`，推送发布标签触发 ACR。需要 AI 修复的改动进入待审 PR。启用方式、试运行和失败处理见 [上游同步说明](docs/upstream-sync.md)。
 
