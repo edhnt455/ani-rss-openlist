@@ -256,7 +256,9 @@ public class OpenList implements BaseDownload {
     }
 
     private static boolean cloudDirectoryMissing(IllegalStateException e) {
-        return Objects.equals(e.getMessage(), "OpenList fs/list: object not found");
+        String message = e.getMessage();
+        return message != null && message.startsWith("OpenList fs/list: ")
+                && message.endsWith(": object not found");
     }
 
     private static String cloudPath(String path) {
@@ -288,7 +290,7 @@ public class OpenList implements BaseDownload {
                 try {
                     if (recoverTask(tid)) return true;
                 } catch (IllegalStateException e) {
-                    if (!Objects.equals(e.getMessage(), "OpenList fs/list: object not found")) throw e;
+                    if (!cloudDirectoryMissing(e)) throw e;
                 }
                 if (manualRetry) {
                     try {
@@ -321,6 +323,7 @@ public class OpenList implements BaseDownload {
             if (tid == null) {
                 Assert.notNull(torrentFile, "找不到可用的种子文件");
                 String magnet = TorrentUtil.getMagnet(torrentFile);
+                Assert.isTrue(openListUtil.mkdir(savePath), "OpenList 创建下载目录失败: {}", savePath);
                 Assert.isTrue(openListUtil.mkdir(path), "OpenList 创建暂存目录失败: {}", path);
 
                 try {

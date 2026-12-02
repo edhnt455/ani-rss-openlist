@@ -133,3 +133,24 @@ mvn -o -B \
 - 在临时 Git 仓库创建基于真实 `v3.3.3` 的模拟新版，加载同一候选的 Git bundle 后构建。Maven 插件下载 Node 长时间无进展，改用本机 Node 26.14.0 和 pnpm 12.15.0 按锁文件离线安装，前端生产构建通过，Maven `package` 通过。后端 195 项测试全部通过，生成了可执行 JAR。
 
 所有推送和 PR 写操作使用临时仓库或模拟接口。远程 GitHub Actions、AI 服务及 ACR 未联调。远程仓库当前关闭 Actions 创建 PR 的权限，且未配置 `LLM_*` 和 `BARK_URL`。启用、试运行和修复路径见 [上游同步说明](docs/upstream-sync.md)。
+
+# OpenList 首次下载目录创建修复
+
+日期：2026-12-02。
+
+- 原因：归档检查只精确识别 `OpenList fs/list: object not found`，115 返回带 `failed get objs: failed get dir: failed to get obj:` 前缀的相同错误时，会提前中断下载并消耗失败重试次数。
+- 修复：归档检查与旧任务恢复统一识别 `fs/list` 的目录缺失错误；新分集任务先显式创建目标目录，再创建暂存目录和提交离线下载，沿用合集的创建顺序。
+- 新增 8 个参数化用例：3 种目录缺失响应覆盖中文番剧路径、目录创建顺序、离线提交与归档完成；5 种权限、挂载和网络错误继续作为读取失败处理。
+- 修改前定向复现了两种带前缀错误和未先创建目标目录的问题；修复后以下 79 项测试全部通过，失败、错误和跳过均为 0。`git diff --check` 通过。
+
+```sh
+mvn -o -B \
+  -Daether.syncContext.named.factory=rwlock-local \
+  -Dskip.installnodepnpm=true -Dskip.pnpm=true \
+  '-DargLine=-javaagent:/Users/apple/.m2/repository/org/mockito/mockito-core/5.24.0/mockito-core-5.24.0.jar' \
+  -pl ani-rss-application -am \
+  -Dtest=OpenListRecoveryTest,EpisodeImportServiceTest,OpenListCollectionOrganizerTest,OpenListTaskDeletionTest,OpenListUtilTest \
+  -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+验证使用模拟 OpenList API，未连接真实 115 或部署服务。无配置、环境变量或数据迁移变化；更新服务后，已耗尽重试的分集可在「分集管理」点击「重试本集」。

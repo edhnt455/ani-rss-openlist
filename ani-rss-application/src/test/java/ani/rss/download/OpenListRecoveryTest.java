@@ -6,12 +6,15 @@ import ani.rss.enums.TorrentsStateEnum;
 import ani.rss.util.other.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.file.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -73,6 +76,67 @@ class OpenListRecoveryTest {
         assertTrue(invalid.videos().isEmpty());
         assertTrue(invalid.problem().contains("E01.mkv"));
         assertThrows(IllegalStateException.class, () -> downloader.checkEpisodeArchive("/link", name -> true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "object not found",
+            "failed get objs: failed get dir: object not found",
+            "failed get objs: failed get dir: failed to get obj: object not found"
+    })
+    void firstDownloadCreatesSeasonAndStagingDirectoriesAfterMissingArchive(String message) throws Exception {
+        String path = "/115/Media/Animation/Link/新番 (2026)/Season 1";
+        var store = new OpenListTaskStore(directory.resolve("fresh.json").toFile());
+        var downloader = downloader(store);
+        var created = new HashSet<String>();
+        var moved = new AtomicBoolean();
+        when(api.fsListChecked(path, true)).thenAnswer(call -> {
+            if (!created.contains(path)) throw new IllegalStateException("OpenList fs/list: " + message);
+            return moved.get() ? List.of(file(path, store.get("new-task").getFiles().getFirst(), 100)) : List.of();
+        });
+        when(api.mkdir(anyString())).thenAnswer(call -> {
+            String target = call.getArgument(0);
+            if (!target.equals(path)) assertTrue(created.contains(path), "Create the season directory before staging");
+            created.add(target);
+            return true;
+        });
+        when(api.fsAddOfflineDownload(anyString(), anyString(), anyString())).thenAnswer(call -> {
+            assertTrue(created.contains(call.<String>getArgument(1)), "Create staging before submitting the download");
+            return "new-task";
+        });
+        when(api.findFiles(anyString())).thenAnswer(call -> List.of(file(call.getArgument(0), "01.mkv", 100)));
+        when(api.fsBatchRename(anyList(), anyString())).thenReturn(true);
+        doAnswer(call -> { moved.set(true); return null; })
+                .when(api).fsMoveAndWait(anyString(), eq(path), anyList(), anyLong());
+        Path seed = directory.resolve("new.torrent");
+        Files.writeString(seed, "d4:infod6:lengthi100e4:name6:01.mkv6:pieces20:00000000000000000000ee", StandardCharsets.US_ASCII);
+
+        assertTrue(downloader.checkEpisodeArchive(path, name -> true).videos().isEmpty());
+        assertTrue(downloader.downloadEpisode(new Ani(), new Item().setReName("E01"), path,
+                seed.toFile(), null, false, System.currentTimeMillis() + 60_000));
+        assertTrue(store.get("new-task").isCompleted());
+        assertEquals(1, downloader.checkEpisodeArchive(path, name -> true).videos().size());
+        var calls = inOrder(api);
+        calls.verify(api).mkdir(path);
+        calls.verify(api).mkdir(store.get("new-task").getStagingPath());
+        calls.verify(api).fsAddOfflineDownload(anyString(), eq(store.get("new-task").getStagingPath()), anyString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "permission denied",
+            "failed get objs: failed get dir: permission denied",
+            "failed get objs: failed get dir: storage not found",
+            "failed get objs: failed get dir: connection refused",
+            "failed get objs: failed get dir: object not found in cache: permission denied"
+    })
+    void archiveLookupPreservesStorageAndReadErrors(String message) {
+        when(api.fsListChecked("/link", true)).thenThrow(new IllegalStateException("OpenList fs/list: " + message));
+        var downloader = downloader(new OpenListTaskStore(directory.resolve("fresh.json").toFile()));
+        var error = assertThrows(IllegalStateException.class, () -> downloader.checkEpisodeArchive("/link", name -> true));
+        assertEquals("OpenList fs/list: " + message, error.getMessage());
+        verify(api, never()).mkdir(anyString());
+        verify(api, never()).fsAddOfflineDownload(anyString(), anyString(), anyString());
     }
 
     @Test
