@@ -8,7 +8,6 @@ NC='\033[0m'
 
 mvn -B package \
     -DskipTests \
-    -P windows,macos \
     --file pom.xml
 
 echo -e "${GREEN}jar编译完成${NC}"

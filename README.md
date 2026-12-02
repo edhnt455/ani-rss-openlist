@@ -28,7 +28,7 @@
 
 这是基于 [ANI-RSS 上游项目](https://github.com/wushuo894/ani-rss) 的社区维护 fork。这里的 `main` 持续维护原生 OpenList 下载器，供需要 OpenList 的用户跟踪和贡献；它不是上游官方发布版本。
 
-当前基于上游 `v3.2.63`，支持 OpenList 合集下载（沿用合集预览、匹配/排除规则、集数偏移及重命名模板），以及 Ani-RSS 创建的 OpenList 任务列表、进度和标签持久化，云端重命名与移动、完成通知、删除及保存路径调整。接口按 [OpenList v4.2.6 官方文档](https://doc.oplist.org/api/apidocs)核对，具体改动见 [兼容路线与实现记录](docs/openlist-compat-evaluation.md)。维护者已持续在实际 OpenList 环境中测试，确认可正常使用。
+当前基于上游 `v3.3.3`（提交 `22f98c03bd94192ed3f2f2a8c4658b8afc223579`），支持 OpenList 合集下载（沿用合集预览、匹配/排除规则、集数偏移及重命名模板），以及 Ani-RSS 创建的 OpenList 任务列表、进度和标签持久化，云端重命名与移动、完成通知、删除及保存路径调整。接口按 [OpenList v4.2.6 官方文档](https://doc.oplist.org/api/apidocs)核对，具体改动见 [兼容路线与实现记录](docs/openlist-compat-evaluation.md)。维护者已持续在实际 OpenList 环境中测试，确认可正常使用。
 
 **批量添加订阅：** 上游 `.45` 支持逐项编辑后确认添加，解析失败的条目可单独重试；同番剧选中的其他 RSS 作为备用 RSS，分别计算集数偏移。上游已移除“自动复制主 RSS 至备用 RSS”开关，已有订阅的备用 RSS 记录继续保留。
 
@@ -36,7 +36,7 @@
 
 **下载任务清理：** WebUI 的“下载”页支持逐个“删除任务”；“失败”标签页可一键“清理失败任务”。这些操作只删除任务和记录，保留已下载文件及暂存目录，不会删除订阅或种子缓存。OpenList 后台已不存在的历史失败任务也可清理，无需手工修改 `openlist-tasks.json`。后台状态查询或删除失败时保留记录并提示重试；批量清理会跳过已恢复的任务。持续启用的订阅仍可能按原有规则发起后续下载。
 
-推送更新到 `main` 时，`OpenList check` 自动运行，先跑 OpenList 相关测试，再执行 `mvn package -DskipTests` 确认能编译打包。两步都通过后，推送 `release-v<版本>`。这个版本已经发布过时，补丁号加一并提交新版本，再推送新标签。已有标签不移动。当前版本 `3.2.67` 对应 `release-v3.2.67` 和 `registry.cn-hangzhou.aliyuncs.com/skyhook-image/ani-rss-openlist:3.2.67`。规则见 [Docker 镜像说明](docker/README.md)。
+推送更新到 `main` 时，`OpenList check` 自动运行，先跑 OpenList 相关测试，再执行 `mvn package -DskipTests` 确认能编译打包。两步都通过后，推送 `release-v<版本>`。这个版本已经发布过时，补丁号加一并提交新版本，再推送新标签。已有标签不移动。当前代码版本 `3.3.3`，发布时对应 `release-v3.3.3` 和 `registry.cn-hangzhou.aliyuncs.com/skyhook-image/ani-rss-openlist:3.3.3`。规则见 [Docker 镜像说明](docker/README.md)。
 
 **上游自动同步已关闭。** 不再定时跟随上游、自动创建同步 PR 或自动合并。仅在仓库所有者明确要求时手动获取选定的上游正式版本，优先保留 OpenList 功能，修复冲突并验证合集等回归后再合并。云端维护定时任务也已暂停，不会因空轮询消耗 Codex 额度。
 
@@ -183,3 +183,5 @@ SharonNetworks 为您的业务起飞保驾护航！
 **上游 v3.2.58–v3.2.60：** 新增 AstrBot 文本/封面图文通知，优化通知管理页面及启用状态操作，更新 AnimeGarden 封面接口。新增字段不改变旧渠道的完成通知去重记录。Linux 安装脚本及启动补下载使用本 fork 的 Release，保留 OpenList 支持。
 
 **上游 v3.2.61–v3.2.63：** WASM 播放器按需加载。用户名和密码均为默认值时，登录后可从提醒进入安全设置。同步后端和前端依赖更新，继续支持原生 OpenList。
+
+**上游 v3.3.1–v3.3.3：** 优化合集添加、Bangumi 选择、订阅管理及下载预览页面，更新前后端依赖，支持 ani-rss-desktop 托管更新。旧 Java 系统托盘、`--gui`、开机自启、系统通知及旧 EXE/DMG 打包随上游移除。OpenList、MoviePilot STRM、Emby 共用密钥和 ACR 发布流程继续保留；Docker/NAS 沿用现有挂载、配置与启动命令。

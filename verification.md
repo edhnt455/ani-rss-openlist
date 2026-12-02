@@ -85,3 +85,40 @@ mvn -o -B \
 - 归档核对与取文件使用同一份 OpenList 列表。旧任务重新核对时，若文件已移到当前配置的下载目录，按同季同集和记录中的大小匹配唯一视频。新的离线任务会先检查下载目录是否位于 STRM 使用的根目录内。
 - 分集详情及 Ani-RSS 日志记录缺失文件、大小差异、路径不符或实际的 MoviePilot 错误码。日志不记录请求 URL 和密钥。
 - Maven `package` 通过，184 项测试通过。覆盖旧任务复用、路径冲突前置检查、归档与插件错误详情和密钥脱敏。部署配置及 115 文件保持原样。
+
+# 上游 v3.3.3 合并验证
+
+日期：2026-12-02。合并目标为上游 `main` 提交 `22f98c03bd94192ed3f2f2a8c4658b8afc223579`，本 fork 版本统一为 `3.3.3`。
+
+## 合并与兼容
+
+- 完整合入上游合集/Bangumi/订阅管理/预览页面、依赖更新及 ani-rss-desktop 支持，接受旧托盘、`--gui`、开机自启、系统通知及 EXE/DMG 打包的移除。
+- 保留 OpenList 合集提示、原生下载与归档、MoviePilot STRM 队列、Emby 共用密钥、通知去重，以及现有 OpenList CI/ACR 发布流程。未恢复上游 `.github/workflows/build.yml`。
+- TMDB `1.0.11` 对应发布仓库固定到 `c793937ec3d0d08df1a99518639014c2463b97c8`；不能继续沿用仅含 `1.0.10` 的旧固定地址。
+- 首轮 193 项测试有 1 项失败，原因是旧测试仍要求已移除的 SYSTEM 通知注册。调整为校验当前支持的渠道，补充旧渠道读取/错误反馈与旧配置升级测试，并让完成通知回归包含启用的旧 SYSTEM 渠道；修订后定向 23 项、最终全量 195 项全部通过。
+
+## 已通过
+
+- 按上游 `pnpm-lock.yaml` 安装依赖：`npx --yes pnpm@12.15.0 install --frozen-lockfile`，锁文件未发生额外改写。
+- `npm --prefix ani-rss-ui run build`：生产构建通过，保留播放器 CommonJS、大文件和构建插件耗时提示。
+- Maven `package`：195 项测试，失败 0、错误 0、跳过 0；生成 `ani-rss-application/target/ani-rss.jar`。其中 `EpisodeImportServiceTest` 21 项、`MoviePilotStrmClientTest` 8 项、`OpenListRecoveryTest` 20 项、`OpenListCollectionOrganizerTest` 9 项、`OpenListUpstreamCompatibilityTest` 12 项、`EmbySharedApiKeyTest` 7 项通过，覆盖轮转、文件放行、失败重试、重启恢复、合集整理和配置兼容。
+- 隔离启动打包后的 JAR，监听回环地址，使用临时配置、空订阅列表及本地模拟 OpenList/MP/Bangumi 服务。经 ego-browser 验证登录、合集步骤与 OpenList 提示、无种子时按钮禁用、Bangumi 搜索结果、订阅管理空态、STRM 连接成功/目录缺失/插件未就绪反馈、设置保存及刷新回显、Emby 共用密钥和旧通知类型显示。
+- 合集弹窗桌面宽度 1254px、窄屏宽度 390px 均经截图检查；窄屏弹窗左右边界为 12px/378px，页面宽度 390px，无横向溢出。
+- `git diff --check` 与已暂存改动的空白检查通过；没有未解决的合并冲突。浏览器任务和临时服务均在验证后关闭。
+
+本地命令（首次获取新增依赖时去掉 `-o`）：
+
+```sh
+npm --prefix ani-rss-ui run build
+mvn -o -B \
+  -Daether.syncContext.named.factory=rwlock-local \
+  -Dskip.installnodepnpm=true -Dskip.pnpm=true \
+  '-DargLine=-javaagent:/Users/apple/.m2/repository/org/mockito/mockito-core/5.24.0/mockito-core-5.24.0.jar' \
+  package
+```
+
+## 部署与回退边界
+
+未进行真实 NAS、115、OpenList、MoviePilot 或 Emby 联调，未推送远程或触发 ACR。实际下载、云端归档和 STRM 请求由现有回归测试及本地 HTTP 模拟覆盖，浏览器检查未提交下载任务。
+
+无新增环境变量、挂载调整或数据库迁移。升级前备份完整配置目录；旧桌面字段会在保存时移除。回退时停止新版，同时恢复旧镜像及升级前的配置目录，保留云端视频和 STRM。推送到 `main` 会启动现有检查及标签发布流程，应作为后续独立发布步骤。

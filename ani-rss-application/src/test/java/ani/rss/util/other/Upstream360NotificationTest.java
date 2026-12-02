@@ -3,6 +3,7 @@ package ani.rss.util.other;
 import ani.rss.commons.GsonStatic;
 import ani.rss.commons.MavenUtils;
 import ani.rss.config.DefaultConfigFactory;
+import ani.rss.controller.NotificationController;
 import ani.rss.entity.Ani;
 import ani.rss.entity.NotificationConfig;
 import ani.rss.enums.NotificationStatusEnum;
@@ -188,9 +189,22 @@ class Upstream360NotificationTest {
         assertNotEquals(astrbotKey, NotificationUtil.completionChannelKey(0, ObjectUtil.clone(astrbot).setAstrBotImage(false)));
     }
 
-    @Test void allExistingAndNewChannelTypesRemainRegistered() {
-        for (NotificationTypeEnum type : NotificationTypeEnum.values()) assertNotNull(NotificationUtil.NOTIFICATION_MAP.get(type));
+    @Test void allSupportedChannelTypesRemainRegistered() {
+        for (NotificationTypeEnum type : NotificationTypeEnum.values()) {
+            if (type != NotificationTypeEnum.SYSTEM) assertNotNull(NotificationUtil.NOTIFICATION_MAP.get(type));
+        }
+        assertNull(NotificationUtil.NOTIFICATION_MAP.get(NotificationTypeEnum.SYSTEM));
         assertEquals(AstrBotNotification.class, NotificationUtil.NOTIFICATION_MAP.get(NotificationTypeEnum.ASTRBOT));
+    }
+
+    @Test void removedSystemChannelRemainsReadableAndItsTestExplainsRemoval() {
+        var legacy = GsonStatic.fromJson("""
+                {"notificationType":"SYSTEM","enable":true,"systemMsg":true}
+                """, NotificationConfig.class);
+        assertEquals(NotificationTypeEnum.SYSTEM, legacy.getNotificationType());
+        var result = new NotificationController().testNotification(legacy);
+        assertEquals(500, result.getCode());
+        assertEquals("该通知类型已不受支持", result.getMessage());
     }
 
     private static void reply(HttpExchange exchange, int status, String json) throws IOException {

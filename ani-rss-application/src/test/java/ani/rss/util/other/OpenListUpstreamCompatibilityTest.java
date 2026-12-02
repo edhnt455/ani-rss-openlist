@@ -111,6 +111,42 @@ class OpenListUpstreamCompatibilityTest {
     }
 
     @Test
+    void legacyDesktopFieldsDoNotDiscardOpenListStrmOrSharedEmbySettingsOnUpgrade() throws Exception {
+        Files.writeString(directory.resolve(ConfigUtil.FILE_NAME), """
+                {"autoStart":true,"downloadToolType":"OpenList","provider":"saved-driver",
+                 "downloadToolHost":"http://openlist:5244","downloadToolPassword":"saved-token",
+                 "openListImportEnabled":true,"openListStrmRoot":"/shared/strm",
+                 "openListStrmCloudRoot":"/115/Media","moviePilotPanRoot":"/Media",
+                 "moviePilotHost":"http://moviepilot:3001","moviePilotApiKey":"mp-test-key",
+                 "embyImportApiKey":"shared-test-key","notificationConfigList":[
+                   {"notificationType":"SYSTEM","enable":true,"systemMsg":true},
+                   {"notificationType":"MAIL","enable":true,"mailFrom":"saved@example.test"}
+                 ]}
+                """);
+        withFreshDefaults(() -> {
+            ConfigUtil.load();
+            ConfigUtil.sync();
+            BeanUtil.copyProperties(DefaultConfigFactory.create(), ConfigUtil.CONFIG);
+            ConfigUtil.load();
+            Config loaded = ConfigUtil.CONFIG;
+            assertEquals("OpenList", loaded.getDownloadToolType());
+            assertEquals("saved-driver", loaded.getProvider());
+            assertEquals("http://openlist:5244", loaded.getDownloadToolHost());
+            assertEquals("saved-token", loaded.getDownloadToolPassword());
+            assertTrue(loaded.getOpenListImportEnabled());
+            assertEquals("/shared/strm", loaded.getOpenListStrmRoot());
+            assertEquals("/115/Media", loaded.getOpenListStrmCloudRoot());
+            assertEquals("/Media", loaded.getMoviePilotPanRoot());
+            assertEquals("http://moviepilot:3001", loaded.getMoviePilotHost());
+            assertEquals("mp-test-key", loaded.getMoviePilotApiKey());
+            assertEquals("shared-test-key", loaded.getEmbyImportApiKey());
+            assertEquals(ani.rss.enums.NotificationTypeEnum.SYSTEM,
+                    loaded.getNotificationConfigList().getFirst().getNotificationType());
+            assertEquals("saved@example.test", loaded.getNotificationConfigList().get(1).getMailFrom());
+        });
+    }
+
+    @Test
     void existingOpenListConfigurationSurvivesNewDefaultFactory() {
         Config saved = DefaultConfigFactory.create().setDownloadToolType("OpenList")
                 .setDownloadToolHost("http://openlist:5244").setDownloadToolPassword("test-token")

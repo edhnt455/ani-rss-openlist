@@ -17,7 +17,10 @@ class CompletionDispatchTest {
         var channel=new NotificationConfig().setEnable(true).setRetry(2).setSort(1L)
                 .setNotificationType(NotificationTypeEnum.MAIL).setMailPassword("test-secret")
                 .setStatusList(List.of(NotificationStatusEnum.DOWNLOAD_END));
-        var config=new Config().setNotificationConfigList(List.of(channel));
+        var removedSystem=new NotificationConfig().setEnable(true).setSort(0L)
+                .setNotificationType(NotificationTypeEnum.SYSTEM)
+                .setStatusList(List.of(NotificationStatusEnum.DOWNLOAD_END));
+        var config=new Config().setNotificationConfigList(List.of(removedSystem,channel));
         var ani=new Ani().setTitle("Student E03").setMessage(true);
         var sender=mock(MailNotification.class);var done=new CountDownLatch(1);
         when(sender.send(any(),any(),eq("done"),eq(NotificationStatusEnum.DOWNLOAD_END))).thenReturn(false,true);
@@ -37,7 +40,7 @@ class CompletionDispatchTest {
             var upload=new NotificationConfig().setEnable(true).setSort(3L)
                     .setNotificationType(NotificationTypeEnum.OPEN_LIST_UPLOAD)
                     .setStatusList(List.of(NotificationStatusEnum.DOWNLOAD_END));
-            config.setNotificationConfigList(List.of(channel,localMove,upload));
+            config.setNotificationConfigList(List.of(removedSystem,channel,localMove,upload));
             var collection=new Ani().setTitle("Collection").setMessage(true)
                     .setCollectionDownloadPath("/115/Anime/Collection");
             var collectionDone=new CountDownLatch(1);
