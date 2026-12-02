@@ -5,7 +5,7 @@ import ani.rss.util.other.OpenListUtil;
 
 import java.util.List;
 
-/** Removes task records only; cloud files and staging directories are retained. */
+/** Removes task records and retains files; completed empty staging remains queued for cleanup. */
 public class OpenListTaskDeletion {
     private final OpenListUtil api;
     private final OpenListTaskStore store;

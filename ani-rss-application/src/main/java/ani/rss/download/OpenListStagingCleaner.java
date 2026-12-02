@@ -1,11 +1,13 @@
 package ani.rss.download;
 
 import ani.rss.util.other.OpenListUtil;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.List;
 import java.util.regex.Pattern;
 
 /** Removes only empty, task-owned staging directories after confirmed completion. */
+@Slf4j
 final class OpenListStagingCleaner {
     private static final long CHECK_INTERVAL = 5 * 60_000L;
     private static final Pattern NAME = Pattern.compile(
@@ -23,26 +25,38 @@ final class OpenListStagingCleaner {
         if (task == null || !task.isCompleted() || task.isStagingCleaned()) {
             return false;
         }
-        String path = task.getStagingPath();
-        if (path == null || !path.startsWith("/") || path.contains("/../") || path.contains("/./")) {
-            return false;
+        return clean(task.getStagingPath());
+    }
+
+    void cleanPending() {
+        for (var cleanup : store.pendingStagingCleanups()) {
+            try {
+                clean(cleanup.path());
+            } catch (RuntimeException error) {
+                log.warn("OpenList 暂存目录清理待重试 {}: {}", cleanup.path(), error.getMessage());
+            }
         }
+    }
+
+    static boolean isStagingPath(String path) {
+        return path != null && path.startsWith("/") && !path.contains("/../")
+                && !path.contains("/./") && !path.contains("\\")
+                && NAME.matcher(path.substring(path.lastIndexOf('/') + 1)).matches();
+    }
+
+    private boolean clean(String path) {
+        if (!isStagingPath(path)) return false;
         int slash = path.lastIndexOf('/');
         String name = path.substring(slash + 1);
-        if (!NAME.matcher(name).matches()) {
-            return false;
-        }
         long now = System.currentTimeMillis();
-        if (now - task.getStagingCheckedAt() < CHECK_INTERVAL) {
+        if (!store.beginStagingCleanup(path, now, CHECK_INTERVAL)) {
             return false;
         }
-        // Persist the attempt so nonempty folders and API errors do not cause busy polling.
-        store.stagingChecked(id, now, false);
         String parent = slash == 0 ? "/" : path.substring(0, slash);
         var entries = api.fsListChecked(parent, true).stream()
                 .filter(file -> name.equals(file.getName())).toList();
         if (entries.isEmpty()) {
-            store.stagingChecked(id, now, true);
+            store.stagingCleanupChecked(path, now, true);
             return true;
         }
         if (entries.size() != 1 || !Boolean.TRUE.equals(entries.getFirst().getIsDir())) {
@@ -59,7 +73,7 @@ final class OpenListStagingCleaner {
             boolean absent = api.fsListChecked(parent, true).stream()
                     .noneMatch(file -> name.equals(file.getName()));
             if (absent) {
-                store.stagingChecked(id, now, true);
+                store.stagingCleanupChecked(path, now, true);
                 return true;
             }
             throw error;
@@ -70,7 +84,7 @@ final class OpenListStagingCleaner {
         boolean removed = api.fsListChecked(parent, true).stream()
                 .noneMatch(file -> name.equals(file.getName()));
         if (removed) {
-            store.stagingChecked(id, now, true);
+            store.stagingCleanupChecked(path, now, true);
         }
         return removed;
     }

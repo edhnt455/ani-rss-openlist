@@ -122,17 +122,6 @@ public class OpenList implements BaseDownload {
             if (task == null) {
                 continue;
             }
-            if (task.isCompleted()) {
-                try {
-                    new OpenListStagingCleaner(openListUtil, taskStore).cleanIfEmpty(taskId);
-                } catch (Exception e) {
-                    log.warn("OpenList 暂存目录清理待重试 {}: {}", taskId, e.getMessage());
-                }
-            }
-            task = taskStore.get(task.getId());
-            if (task == null) {
-                continue;
-            }
             long size = task.getSize();
             long completedBytes = task.isCompleted() ? size : size * task.getProgress() / 100;
             List<String> taskFiles = List.copyOf(task.getFiles());
@@ -155,6 +144,7 @@ public class OpenList implements BaseDownload {
             }
             result.add(info);
         }
+        new OpenListStagingCleaner(openListUtil, taskStore).cleanPending();
         return result;
     }
 
@@ -274,7 +264,7 @@ public class OpenList implements BaseDownload {
                              boolean managed, boolean manualRetry, long episodeDeadline) {
         savePath = cloudPath(savePath);
         String reName = item.getReName();
-        String path = savePath + "/.ani-rss-openlist-" + UUID.randomUUID();
+        String path = (savePath.equals("/") ? "" : savePath) + "/.ani-rss-openlist-" + UUID.randomUUID();
         String tid = existingId;
         try {
             for (OpenListTaskStore.Task existing : managed ? episodeTasks(savePath) : taskStore.list()) {
@@ -451,6 +441,12 @@ public class OpenList implements BaseDownload {
             }
             if (managed && tid == null) throw new IllegalStateException(e.getMessage(), e);
             log.error(e.getMessage(), e);
+        } finally {
+            try {
+                new OpenListStagingCleaner(openListUtil, taskStore).cleanIfEmpty(tid);
+            } catch (Exception e) {
+                log.warn("OpenList 暂存目录清理待重试 {}: {}", tid, e.getMessage());
+            }
         }
         return false;
     }

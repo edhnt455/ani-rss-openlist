@@ -21,7 +21,9 @@ import java.util.Objects;
  */
 public class OpenListTaskStore {
     private final JsonFile file;
+    private final JsonFile stagingFile;
     private final Map<String, Task> tasks = new LinkedHashMap<>();
+    private final Map<String, StagingCleanup> stagingCleanups = new LinkedHashMap<>();
 
     public OpenListTaskStore(File path) {
         File parent = path.getParentFile();
@@ -29,19 +31,29 @@ public class OpenListTaskStore {
             throw new IllegalStateException("Cannot create OpenList task directory: " + parent);
         }
         file = JsonFile.getInstance(path);
+        stagingFile = JsonFile.getInstance(new File(path.getPath() + ".staging.json"));
+        for (StagingCleanup cleanup : stagingFile.toList(StagingCleanup.class, new ArrayList<>())) {
+            if (cleanup != null && OpenListStagingCleaner.isStagingPath(cleanup.path())) {
+                stagingCleanups.put(cleanup.path(), cleanup);
+            }
+        }
         for (Task task : file.toList(Task.class, new ArrayList<>())) {
             if (task != null && task.getId() != null) {
                 tasks.put(task.getId(), task);
             }
         }
+        tasks.values().forEach(this::queueStagingCleanup);
     }
 
     public synchronized void submitted(Task task) {
-        tasks.values().removeIf(existing ->
-                Objects.equals(existing.getHash(), task.getHash())
-                        && (!task.isManagedEpisode() || !existing.isCompleted()
-                        && existing.getCollectionNotification() == null && existing.getCollectionFiles().isEmpty()
-                        && Objects.equals(existing.getSavePath(), task.getSavePath())));
+        tasks.values().removeIf(existing -> {
+            boolean replace = Objects.equals(existing.getHash(), task.getHash())
+                    && (!task.isManagedEpisode() || !existing.isCompleted()
+                    && existing.getCollectionNotification() == null && existing.getCollectionFiles().isEmpty()
+                    && Objects.equals(existing.getSavePath(), task.getSavePath()));
+            if (replace) queueStagingCleanup(existing);
+            return replace;
+        });
         tasks.put(task.getId(), copy(task));
         save();
     }
@@ -96,6 +108,7 @@ public class OpenListTaskStore {
         task.setState(OpenListTaskInfo.State.Succeeded.name());
         task.setError(null);
         save();
+        queueStagingCleanup(task);
     }
 
     public synchronized void planned(String id, List<String> files, long size) {
@@ -138,7 +151,11 @@ public class OpenListTaskStore {
     }
 
     public synchronized void remove(String id) {
-        if (tasks.remove(id) != null) {
+        Task task = tasks.get(id);
+        if (task != null) {
+            // Persist cleanup ownership before removing the only download record.
+            queueStagingCleanup(task);
+            tasks.remove(id);
             save();
         }
     }
@@ -148,7 +165,56 @@ public class OpenListTaskStore {
         task.setStagingCheckedAt(checkedAt);
         task.setStagingCleaned(cleaned);
         save();
+        updateStagingCleanup(task.getStagingPath(), checkedAt, cleaned);
     }
+
+    synchronized List<StagingCleanup> pendingStagingCleanups() {
+        tasks.values().forEach(this::queueStagingCleanup);
+        return List.copyOf(stagingCleanups.values());
+    }
+
+    synchronized boolean beginStagingCleanup(String path, long now, long interval) {
+        var cleanup = stagingCleanups.get(path);
+        if (cleanup == null || now - cleanup.checkedAt() < interval
+                || tasks.values().stream().anyMatch(task -> !task.isCompleted()
+                && Objects.equals(path, task.getStagingPath()))) {
+            return false;
+        }
+        // Claim the attempt before API calls, including concurrent completion and polling.
+        stagingCleanupChecked(path, now, false);
+        return true;
+    }
+
+    synchronized void stagingCleanupChecked(String path, long checkedAt, boolean cleaned) {
+        boolean changed = false;
+        for (Task task : tasks.values()) {
+            if (Objects.equals(path, task.getStagingPath())) {
+                task.setStagingCheckedAt(checkedAt);
+                task.setStagingCleaned(cleaned);
+                changed = true;
+            }
+        }
+        if (changed) save();
+        updateStagingCleanup(path, checkedAt, cleaned);
+    }
+
+    private void queueStagingCleanup(Task task) {
+        String path = task.getStagingPath();
+        if (task.isCompleted() && !task.isStagingCleaned() && OpenListStagingCleaner.isStagingPath(path)
+                && !stagingCleanups.containsKey(path)) {
+            stagingCleanups.put(path, new StagingCleanup(path, task.getStagingCheckedAt()));
+            stagingFile.writer(new ArrayList<>(stagingCleanups.values()));
+        }
+    }
+
+    private void updateStagingCleanup(String path, long checkedAt, boolean cleaned) {
+        if (!OpenListStagingCleaner.isStagingPath(path)) return;
+        if (cleaned) stagingCleanups.remove(path);
+        else stagingCleanups.put(path, new StagingCleanup(path, checkedAt));
+        stagingFile.writer(new ArrayList<>(stagingCleanups.values()));
+    }
+
+    record StagingCleanup(String path, long checkedAt) {}
 
     private Task require(String id) {
         Task task = tasks.get(id);

@@ -1,12 +1,17 @@
 package ani.rss.download;
 
 import ani.rss.entity.OpenListFileInfo;
+import ani.rss.entity.OpenListTaskInfo;
 import ani.rss.util.other.OpenListUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -162,5 +167,120 @@ class OpenListStagingCleanerTest {
         when(api.fsRemove("/anime", List.of(NAME))).thenReturn(true);
         assertFalse(new OpenListStagingCleaner(api, store).cleanIfEmpty("task"));
         assertFalse(store.get("task").isStagingCleaned());
+        assertEquals(1, store.pendingStagingCleanups().size());
+    }
+
+    @Test
+    void failedCleanupSurvivesTaskDeletionAndRestartEvenWithAnEmptyDownloadList() {
+        var store = store("/anime/" + NAME, true);
+        stageExists("/anime");
+        when(api.findFiles("/anime/" + NAME)).thenReturn(List.of());
+        when(api.fsRemove("/anime", List.of(NAME))).thenReturn(false, true);
+        var cleaner = new OpenListStagingCleaner(api, store);
+        assertThrows(IllegalStateException.class, () -> cleaner.cleanIfEmpty("task"));
+        // Advance the persisted retry window without sleeping.
+        store.stagingChecked("task", System.currentTimeMillis() - 300_001L, false);
+        when(api.taskDoneList()).thenReturn(List.of(new OpenListTaskInfo()
+                .setId("task").setState(OpenListTaskInfo.State.Succeeded)));
+        when(api.taskDelete("task")).thenReturn(true);
+        assertTrue(new OpenListTaskDeletion(api, store).delete("task"));
+
+        var restored = new OpenListTaskStore(directory.resolve("tasks.json").toFile());
+        assertNull(restored.get("task"));
+        var folder = List.of(new OpenListFileInfo().setName(NAME).setIsDir(true));
+        when(api.fsListChecked("/anime", true)).thenReturn(folder, List.of());
+        var downloader = mock(OpenList.class, CALLS_REAL_METHODS);
+        ReflectionTestUtils.setField(downloader, "openListUtil", api);
+        ReflectionTestUtils.setField(downloader, "taskStore", restored);
+        assertTrue(downloader.getTorrentsInfos().isEmpty());
+        verify(api, times(2)).fsRemove("/anime", List.of(NAME));
+        clearInvocations(api);
+        downloader.getTorrentsInfos();
+        verifyNoInteractions(api);
+    }
+
+    @Test
+    void removedTasksKeepNestedFilesAndRetryWindowAcrossRestartUntilTheyBecomeEmpty() {
+        String path = "/anime/" + NAME;
+        var store = store(path, true);
+        stageExists("/anime");
+        when(api.findFiles(path)).thenReturn(List.of(new OpenListFileInfo()
+                .setPath(path + "/Pack").setName("excluded.mkv").setIsDir(false).setSize(100L)));
+        assertFalse(new OpenListStagingCleaner(api, store).cleanIfEmpty("task"));
+        store.remove("task");
+
+        var restored = new OpenListTaskStore(directory.resolve("tasks.json").toFile());
+        assertTrue(restored.list().isEmpty());
+        assertEquals(1, restored.pendingStagingCleanups().size());
+        clearInvocations(api);
+        new OpenListStagingCleaner(api, restored).cleanPending();
+        verifyNoInteractions(api);
+
+        restored.stagingCleanupChecked(path, 0, false);
+        new OpenListStagingCleaner(api, restored).cleanPending();
+        verify(api, never()).fsRemove(anyString(), anyList());
+        assertEquals(1, restored.pendingStagingCleanups().size());
+
+        restored.stagingCleanupChecked(path, 0, false);
+        when(api.findFiles(path)).thenReturn(List.of());
+        when(api.fsListChecked("/anime", true)).thenReturn(
+                List.of(new OpenListFileInfo().setName(NAME).setIsDir(true)), List.of());
+        when(api.fsRemove("/anime", List.of(NAME))).thenReturn(true);
+        new OpenListStagingCleaner(api, restored).cleanPending();
+        assertTrue(new OpenListTaskStore(directory.resolve("tasks.json").toFile()).pendingStagingCleanups().isEmpty());
+        verify(api).fsRemove("/anime", List.of(NAME));
+    }
+
+    @Test
+    void oneCleanupApiFailureDoesNotBlockOtherRemovedTasksOrEraseItsRetry() {
+        var store = store("/unavailable/" + NAME, true);
+        store.submitted(new OpenListTaskStore.Task().setId("other").setHash("other")
+                .setSavePath("/anime").setStagingPath("/anime/" + NAME));
+        store.completed("other", List.of("E02.mkv"), 100);
+        store.remove("task");
+        store.remove("other");
+        when(api.fsListChecked("/unavailable", true)).thenThrow(new IllegalStateException("permission denied"));
+        when(api.fsListChecked("/anime", true)).thenReturn(
+                List.of(new OpenListFileInfo().setName(NAME).setIsDir(true)), List.of());
+        when(api.findFiles("/anime/" + NAME)).thenReturn(List.of());
+        when(api.fsRemove("/anime", List.of(NAME))).thenReturn(true);
+
+        assertDoesNotThrow(() -> new OpenListStagingCleaner(api, store).cleanPending());
+        assertEquals(List.of("/unavailable/" + NAME), store.pendingStagingCleanups().stream()
+                .map(OpenListTaskStore.StagingCleanup::path).toList());
+        verify(api).fsRemove("/anime", List.of(NAME));
+        clearInvocations(api);
+        var restored = new OpenListTaskStore(directory.resolve("tasks.json").toFile());
+        new OpenListStagingCleaner(api, restored).cleanPending();
+        verifyNoInteractions(api);
+    }
+
+    @Test
+    void simultaneousCompletionAndPollingDeleteTheDirectoryOnlyOnce() throws Exception {
+        var store = store("/anime/" + NAME, true);
+        when(api.fsListChecked("/anime", true)).thenReturn(
+                List.of(new OpenListFileInfo().setName(NAME).setIsDir(true)), List.of());
+        when(api.findFiles("/anime/" + NAME)).thenReturn(List.of());
+        var deleting = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(api.fsRemove("/anime", List.of(NAME))).thenAnswer(call -> {
+            deleting.countDown();
+            assertTrue(release.await(5, TimeUnit.SECONDS));
+            return true;
+        });
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var completion = workers.submit(() -> new OpenListStagingCleaner(api, store).cleanIfEmpty("task"));
+            try {
+                assertTrue(deleting.await(5, TimeUnit.SECONDS));
+                var polling = workers.submit(() -> new OpenListStagingCleaner(api, store).cleanPending());
+                polling.get(5, TimeUnit.SECONDS);
+            } finally {
+                release.countDown();
+            }
+            assertTrue(completion.get(5, TimeUnit.SECONDS));
+        }
+        verify(api, times(1)).fsRemove("/anime", List.of(NAME));
+        assertTrue(store.get("task").isStagingCleaned());
+        assertTrue(store.pendingStagingCleanups().isEmpty());
     }
 }

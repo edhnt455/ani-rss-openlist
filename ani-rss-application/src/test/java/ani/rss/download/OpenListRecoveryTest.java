@@ -92,7 +92,12 @@ class OpenListRecoveryTest {
         var moved = new AtomicBoolean();
         when(api.fsListChecked(path, true)).thenAnswer(call -> {
             if (!created.contains(path)) throw new IllegalStateException("OpenList fs/list: " + message);
-            return moved.get() ? List.of(file(path, store.get("new-task").getFiles().getFirst(), 100)) : List.of();
+            var files = new ArrayList<OpenListFileInfo>();
+            if (moved.get()) files.add(file(path, store.get("new-task").getFiles().getFirst(), 100));
+            created.stream().filter(target -> !target.equals(path)).forEach(target ->
+                    files.add(new OpenListFileInfo()
+                            .setName(target.substring(target.lastIndexOf('/') + 1)).setIsDir(true)));
+            return files;
         });
         when(api.mkdir(anyString())).thenAnswer(call -> {
             String target = call.getArgument(0);
@@ -104,7 +109,12 @@ class OpenListRecoveryTest {
             assertTrue(created.contains(call.<String>getArgument(1)), "Create staging before submitting the download");
             return "new-task";
         });
-        when(api.findFiles(anyString())).thenAnswer(call -> List.of(file(call.getArgument(0), "01.mkv", 100)));
+        when(api.findFiles(anyString())).thenAnswer(call -> moved.get()
+                ? List.of() : List.of(file(call.getArgument(0), "01.mkv", 100)));
+        when(api.fsRemove(eq(path), anyList())).thenAnswer(call -> {
+            for (String name : call.<List<String>>getArgument(1)) created.remove(path + "/" + name);
+            return true;
+        });
         when(api.fsBatchRename(anyList(), anyString())).thenReturn(true);
         doAnswer(call -> { moved.set(true); return null; })
                 .when(api).fsMoveAndWait(anyString(), eq(path), anyList(), anyLong());
@@ -115,6 +125,7 @@ class OpenListRecoveryTest {
         assertTrue(downloader.downloadEpisode(new Ani(), new Item().setReName("E01"), path,
                 seed.toFile(), null, false, System.currentTimeMillis() + 60_000));
         assertTrue(store.get("new-task").isCompleted());
+        assertFalse(created.contains(store.get("new-task").getStagingPath()), "Clean empty staging before returning success");
         assertEquals(1, downloader.checkEpisodeArchive(path, name -> true).videos().size());
         var calls = inOrder(api);
         calls.verify(api).mkdir(path);
