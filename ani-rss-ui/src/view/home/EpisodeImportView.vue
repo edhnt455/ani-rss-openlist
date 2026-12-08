@@ -19,7 +19,8 @@
       <div v-for="(row, index) in view.rows" :key="row.name + ':' + index" class="episode-row">
         <div class="episode-info">
           <strong>{{ row.name }}</strong>
-          <el-text v-if="row.detail" size="small" :type="row.overdue || row.status === 'FAILED' ? 'danger' : 'info'">
+          <el-text v-if="row.detail" size="small"
+                   :type="row.overdue || row.status === 'FAILED' || row.history === 'exhausted' || row.history === 'unsupported' ? 'danger' : 'info'">
             {{ row.detail }}
           </el-text>
           <el-text v-if="row.strm" size="small" type="info" class="strm-path">{{ row.strm }}</el-text>
@@ -30,9 +31,9 @@
             {{ states[row.status]?.label ?? row.status }}
           </el-tag>
           <el-text v-if="row.overdue" type="warning" size="small">等待超时</el-text>
-          <el-button v-if="view.enabled && row.episode > 0 && row.status === 'FAILED' && ani.enable"
+          <el-button v-if="view.enabled && row.episode > 0 && ani.enable && (row.status === 'FAILED' || row.history === 'exhausted')"
                      type="primary" size="small" :loading="checking" @click="check(row.episode)">
-            重试本集
+            {{ row.status === 'FAILED' ? '重试本集' : '重试登记' }}
           </el-button>
         </div>
       </div>

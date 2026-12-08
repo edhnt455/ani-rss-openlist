@@ -29,6 +29,9 @@ class MoviePilotStrmClientTest {
     private final AtomicReference<JsonObject> payload = new AtomicReference<>();
     private final AtomicReference<String> action = new AtomicReference<>();
     private final AtomicReference<String> key = new AtomicReference<>();
+    private final AtomicReference<String> historyResponse = new AtomicReference<>("{\"success\":true,\"data\":{\"created\":true}}");
+    private final AtomicInteger historyStatus = new AtomicInteger(200);
+    private final java.util.concurrent.CopyOnWriteArrayList<JsonObject> historyPayloads = new java.util.concurrent.CopyOnWriteArrayList<>();
     private HttpServer server;
     private Config config;
     private final MoviePilotStrmClient client = new MoviePilotStrmClient();
@@ -48,6 +51,20 @@ class MoviePilotStrmClientTest {
             byte[] body = response.get().getBytes(StandardCharsets.UTF_8);
             try (exchange) {
                 exchange.sendResponseHeaders(status.get(), body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.createContext("/api/v1/history/transfer", exchange -> {
+            action.set(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath());
+            key.set(URLDecoder.decode(exchange.getRequestURI().getRawQuery(), StandardCharsets.UTF_8));
+            historyPayloads.add(GsonStatic.GSON.fromJson(new String(exchange.getRequestBody().readAllBytes(),
+                    StandardCharsets.UTF_8), JsonObject.class));
+            boolean followUp = historyPayloads.size() > 1 && historyStatus.get() == 422
+                    && historyResponse.get().contains("移动登记要求源文件已经不存在");
+            byte[] body = (followUp ? "{\"success\":true,\"data\":{\"created\":true}}" : historyResponse.get())
+                    .getBytes(StandardCharsets.UTF_8);
+            try (exchange) {
+                exchange.sendResponseHeaders(followUp ? 200 : historyStatus.get(), body.length);
                 exchange.getResponseBody().write(body);
             }
         });
@@ -161,6 +178,71 @@ class MoviePilotStrmClientTest {
         var failure = assertThrows(IllegalArgumentException.class, () -> client.test(config));
         assertFalse(failure.getMessage().contains("secret"));
         config.setOpenListStrmRoot(directory.resolve("missing").toString());
+        assertThrows(IllegalArgumentException.class, () -> client.test(config));
+    }
+
+    @Test
+    void registersMoveHistoryOnThe115VideoPathAndRetriesCopyWhenSourceStillExists() {
+        var plan = MoviePilotStrmClient.plan(config, List.of(video("/115/Media/Animation/Link/番剧 A/Season 1", "番剧 A - S01E01.mkv")));
+        var history = MoviePilotStrmClient.transferHistory(config,
+                null, "/115/Media/Animation/Link/番剧 A/Season 1/.ani-rss-openlist-source-id", plan,
+                "番剧 A", "2024", "1396", false, 1, 1);
+        assertEquals("/Media/Animation/Link/番剧 A/Season 1/.ani-rss-openlist-source-id/番剧 A - S01E01.mkv", history.source());
+        assertEquals("/Media/Animation/Link/番剧 A/Season 1/番剧 A - S01E01.mkv", history.destination());
+        historyStatus.set(422);
+        historyResponse.set("{\"detail\":\"移动登记要求源文件已经不存在 https://moviepilot.test/api?apikey=test-key+&?#\"}");
+        client.recordTransfer(config, history);
+        assertEquals(2, historyPayloads.size());
+        assertEquals("move", historyPayloads.get(0).get("mode").getAsString());
+        var copy = historyPayloads.get(1);
+        assertEquals("copy", copy.get("mode").getAsString());
+        assertEquals("115网盘Plus", copy.get("dest_storage").getAsString());
+        assertEquals("115网盘Plus", copy.get("src_storage").getAsString());
+        assertEquals(history.destination(), copy.get("dest").getAsString());
+        assertEquals(history.source(), copy.get("src").getAsString());
+        assertEquals("电视剧", copy.get("type").getAsString());
+        assertEquals("番剧 A", copy.get("title").getAsString());
+        assertEquals("2024", copy.get("year").getAsString());
+        assertEquals("themoviedb", copy.get("media_source").getAsString());
+        assertEquals("1396", copy.get("media_id").getAsString());
+        assertEquals("S01", copy.get("seasons").getAsString());
+        assertEquals("E01", copy.get("episodes").getAsString());
+        assertEquals("apikey=test-key+&?#", key.get());
+        assertFalse(historyPayloads.toString().contains("test-key"));
+    }
+
+    @Test
+    void repeatedRegistrationAndMissingEndpointDoNotLeakTheApiKey() {
+        var history = MoviePilotStrmClient.transferHistory(config, null, null, plan(), "番剧", null, "7", false, 1, 12);
+        historyResponse.set("{\"success\":true,\"data\":{\"created\":false}}");
+        client.recordTransfer(config, history);
+        assertEquals("E12", historyPayloads.getFirst().get("episodes").getAsString());
+        assertFalse(historyPayloads.getFirst().has("year"));
+        historyStatus.set(404);
+        historyResponse.set("{\"detail\":\"Not Found apikey=test-key+&?#\"}");
+        var missing = assertThrows(MoviePilotStrmClient.UnsupportedHistory.class, () -> client.recordTransfer(config, history));
+        assertFalse(missing.getMessage().contains(config.getMoviePilotApiKey()));
+        historyStatus.set(422);
+        historyResponse.set("{\"detail\":\"目标文件不存在 test-key+&?#\"}");
+        var rejected = assertThrows(IllegalStateException.class, () -> client.recordTransfer(config, history));
+        assertTrue(rejected.getMessage().contains("422"));
+        assertTrue(rejected.getMessage().contains("目标文件不存在"));
+        assertFalse(rejected.getMessage().contains(config.getMoviePilotApiKey()));
+        assertNull(rejected.getCause());
+    }
+
+    @Test
+    void historyIdentityRejectsMissingTmdbHalfEpisodesAndInvalidStorage() {
+        var plan = plan();
+        assertThrows(IllegalArgumentException.class, () -> MoviePilotStrmClient.transferHistory(
+                config, null, null, plan, "番剧", null, " ", false, 1, 1));
+        assertThrows(IllegalArgumentException.class, () -> MoviePilotStrmClient.transferHistory(
+                config, null, null, plan, "番剧", null, "7", false, 1, 1.5));
+        var movie = MoviePilotStrmClient.transferHistory(config, null, null, plan, "电影名", "2020", "9", true, 1, 1);
+        assertEquals("电影", movie.type());
+        assertNull(movie.seasons());
+        assertNull(movie.episodes());
+        config.setMoviePilotStorage("bad\nname");
         assertThrows(IllegalArgumentException.class, () -> client.test(config));
     }
 

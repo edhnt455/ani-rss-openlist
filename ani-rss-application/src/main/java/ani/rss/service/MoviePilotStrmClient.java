@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -38,6 +39,21 @@ public class MoviePilotStrmClient {
     }
 
     record Plan(List<Map<String, Object>> files, List<String> strms) {}
+
+    /**
+     * 已完成的外部移动。目标是 115 上的视频，源是归档前的暂存路径；暂存文件已经移走。
+     * MoviePilot v3 只在严格查询确认源不存在、目标存在时接受 move。
+     */
+    public record TransferHistory(String storage, String source, String destination, String type, String title,
+                                  String year, String mediaId, String seasons, String episodes) {}
+
+    public static final class UnsupportedHistory extends IllegalStateException {
+        public UnsupportedHistory() {
+            super("当前 MoviePilot 没有整理记录登记接口");
+        }
+    }
+
+    static final String DEFAULT_STORAGE = "115网盘Plus";
 
     static int timeoutMinutes(Config config) {
         return Math.clamp(config.getOpenListImportTimeoutMinutes() == null
@@ -125,7 +141,103 @@ public class MoviePilotStrmClient {
         return new Plan(List.copyOf(payload), List.copyOf(targets));
     }
 
+    static String storageName(Config config) {
+        String value = config.getMoviePilotStorage() == null ? "" : config.getMoviePilotStorage().strip();
+        if (value.isEmpty()) return DEFAULT_STORAGE;
+        if (value.length() > 64 || value.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("MoviePilot 115 存储名无效");
+        }
+        return value;
+    }
+
+    /**
+     * 把 OpenList 绝对路径换成 115 路径。整理记录的目标必须是网盘路径，不能是 /115 前缀或本地 STRM。
+     */
+    static String panPath(Config config, String openListPath) {
+        String sourceRoot = cloudPath(config.getOpenListStrmCloudRoot());
+        String panRoot = cloudPath(config.getMoviePilotPanRoot());
+        String path = cloudPath(openListPath);
+        if (!(sourceRoot.equals("/") || path.equals(sourceRoot) || path.startsWith(sourceRoot + "/"))) {
+            throw new IllegalArgumentException(outsideCloudRoot(config, openListPath));
+        }
+        String relative = sourceRoot.equals("/") ? path.substring(1)
+                : path.equals(sourceRoot) ? "" : path.substring(sourceRoot.length() + 1);
+        if (relative.isEmpty()) return panRoot;
+        return (panRoot.equals("/") ? "/" : panRoot + "/") + relative;
+    }
+
+    static String historySource(Config config, String destination, String stagingDirectory, String fileName) {
+        if (stagingDirectory != null && !stagingDirectory.isBlank()) {
+            try {
+                String directory = cloudPath(stagingDirectory);
+                String staging = panPath(config, directory.equals("/") ? "/" + fileName : directory + "/" + fileName);
+                if (!staging.equals(destination)) return staging;
+            } catch (IllegalArgumentException ignored) {
+                // 暂存目录不在当前网盘根下时，改用同目录下不会与成片重合的缺失路径。
+            }
+        }
+        int slash = destination.lastIndexOf('/');
+        String parent = slash > 0 ? destination.substring(0, slash) : "";
+        return parent + "/.ani-rss-openlist-source/" + fileName;
+    }
+
+    static TransferHistory transferHistory(Config config, String existingSource, String stagingDirectory, Plan plan,
+                                           String title, String year, String mediaId, boolean movie, int season, double episode) {
+        Map<String, Object> file = plan.files().getFirst();
+        String destination = String.valueOf(file.get("pan_path"));
+        String fileName = String.valueOf(file.get("name"));
+        String source = existingSource != null && !existingSource.isBlank()
+                ? existingSource : historySource(config, destination, stagingDirectory, fileName);
+        if (source.equals(destination)) throw new IllegalArgumentException("整理记录的源路径和目标路径不能相同");
+        String kind = movie ? "电影" : "电视剧";
+        String seasons = movie ? null : seasonCode(season);
+        String episodes = movie ? null : episodeCode(episode);
+        String normalizedYear = historyYear(year);
+        return new TransferHistory(storageName(config), source, destination, kind, historyTitle(title),
+                normalizedYear, historyMediaId(mediaId), seasons, episodes);
+    }
+
+    private static String seasonCode(int season) {
+        if (season < 0 || season > 9999) throw new IllegalArgumentException("季号无法登记为 MoviePilot 整理记录");
+        return "S" + (season < 10 ? "0" + season : Integer.toString(season));
+    }
+
+    private static String episodeCode(double episode) {
+        if (episode < 1 || episode > 9999 || episode != Math.rint(episode)) {
+            throw new IllegalArgumentException("集号无法登记为 MoviePilot 整理记录，需要 E01 这种整数集");
+        }
+        int value = (int) episode;
+        return "E" + (value < 10 ? "0" + value : Integer.toString(value));
+    }
+
+    private static String historyTitle(String title) {
+        if (title == null) throw new IllegalArgumentException("缺少标题，无法登记 MoviePilot 整理记录");
+        String value = title.strip();
+        if (value.isEmpty() || value.length() > 512 || value.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("标题无法登记为 MoviePilot 整理记录");
+        }
+        return value;
+    }
+
+    private static String historyMediaId(String id) {
+        if (id == null || id.isBlank()) throw new IllegalArgumentException("缺少 TMDB ID，联动删除无法匹配整理记录");
+        String value = id.strip();
+        if (value.isEmpty() || value.length() > 128 || value.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("TMDB ID 无法登记为 MoviePilot 整理记录");
+        }
+        return value;
+    }
+
+    private static String historyYear(String year) {
+        if (year == null || !year.strip().matches("\\d{4}")) return null;
+        return year.strip();
+    }
+
     private static URI endpoint(Config config, String action) {
+        return api(config, "/api/v1/plugin/P115StrmHelper/" + action);
+    }
+
+    private static URI api(Config config, String path) {
         String host = config.getMoviePilotHost() == null ? "" : config.getMoviePilotHost().strip().replaceFirst("/+$", "");
         String key = config.getMoviePilotApiKey() == null ? "" : config.getMoviePilotApiKey().strip();
         if (key.isEmpty()) throw new IllegalArgumentException("请填写 MoviePilot API Key");
@@ -135,8 +247,7 @@ public class MoviePilotStrmClient {
                     || uri.getHost() == null || uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null) {
                 throw new IllegalArgumentException();
             }
-            return URI.create(host + "/api/v1/plugin/P115StrmHelper/" + action
-                    + "?apikey=" + URLEncoder.encode(key, StandardCharsets.UTF_8));
+            return URI.create(host + path + "?apikey=" + URLEncoder.encode(key, StandardCharsets.UTF_8));
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("请输入有效的 MoviePilot HTTP 或 HTTPS 地址");
         }
@@ -146,6 +257,7 @@ public class MoviePilotStrmClient {
         EpisodeImportProbe.strmRoot(config);
         cloudPath(config.getOpenListStrmCloudRoot());
         cloudPath(config.getMoviePilotPanRoot());
+        storageName(config);
         endpoint(config, "api_strm_sync_creata");
     }
 
@@ -185,6 +297,73 @@ public class MoviePilotStrmClient {
         throw new IllegalStateException(reason.isEmpty() ? detail : detail + " · " + reason);
     }
 
+    public void recordTransfer(Config config, TransferHistory history) {
+        postHistory(config, history, "move");
+    }
+
+    private void postHistory(Config config, TransferHistory history, String mode) {
+        var body = new LinkedHashMap<String, Object>();
+        body.put("src_storage", history.storage());
+        body.put("dest_storage", history.storage());
+        body.put("src", history.source());
+        body.put("dest", history.destination());
+        body.put("mode", mode);
+        body.put("type", history.type());
+        body.put("title", history.title());
+        if (history.year() != null) body.put("year", history.year());
+        body.put("media_source", "themoviedb");
+        body.put("media_id", history.mediaId());
+        if (history.seasons() != null) body.put("seasons", history.seasons());
+        if (history.episodes() != null) body.put("episodes", history.episodes());
+        HttpRequest request = HttpRequest.newBuilder(api(config, "/api/v1/history/transfer"))
+                .timeout(Duration.ofSeconds(30)).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(GsonStatic.toJson(body))).build();
+        HttpText response = exchange(request);
+        if (response.status == 404) throw new UnsupportedHistory();
+        if (response.status == 422 && "move".equals(mode) && response.body.contains("移动登记要求源文件已经不存在")) {
+            postHistory(config, history, "copy");
+            return;
+        }
+        if (response.status < 200 || response.status >= 300) {
+            String detail = historyDetail(response.body, config);
+            throw new IllegalStateException(detail.isEmpty()
+                    ? "MoviePilot API 返回 HTTP " + response.status
+                    : "MoviePilot API 返回 HTTP " + response.status + " · " + detail);
+        }
+        JsonObject payload;
+        try {
+            payload = GsonStatic.GSON.fromJson(response.body, JsonObject.class);
+        } catch (com.google.gson.JsonParseException | IllegalArgumentException e) {
+            throw new IllegalStateException("MoviePilot API 响应格式无效");
+        }
+        if (payload == null || !payload.has("success") || payload.get("success").isJsonNull()
+                || !payload.get("success").getAsBoolean()) {
+            String detail = historyDetail(response.body, config);
+            throw new IllegalStateException(detail.isEmpty() ? "MoviePilot 未接受整理记录" : "MoviePilot 未接受整理记录 · " + detail);
+        }
+    }
+
+    private static String historyDetail(String body, Config config) {
+        try {
+            JsonObject payload = GsonStatic.GSON.fromJson(body, JsonObject.class);
+            if (payload == null) return "";
+            JsonElement detail = payload.get("detail");
+            if (detail == null) detail = payload.get("message");
+            if (detail == null) detail = payload.get("msg");
+            return message(detailElement(detail), config);
+        } catch (com.google.gson.JsonParseException | IllegalArgumentException | IllegalStateException e) {
+            return "";
+        }
+    }
+
+    private static JsonElement detailElement(JsonElement detail) {
+        if (detail == null || detail.isJsonNull() || detail.isJsonPrimitive()) return detail;
+        if (!detail.isJsonArray() || detail.getAsJsonArray().isEmpty()) return null;
+        JsonElement first = detail.getAsJsonArray().get(0);
+        if (first.isJsonObject() && first.getAsJsonObject().has("msg")) return first.getAsJsonObject().get("msg");
+        return first.isJsonPrimitive() ? first : null;
+    }
+
     private static JsonObject object(JsonElement value) {
         return value != null && value.isJsonObject() ? value.getAsJsonObject() : new JsonObject();
     }
@@ -203,15 +382,26 @@ public class MoviePilotStrmClient {
         return ExceptionUtils.safeServiceMessage(value.getAsString(), config.getMoviePilotApiKey());
     }
 
+    private record HttpText(int status, String body) {}
+
     private JsonObject send(HttpRequest request) {
+        HttpText response = exchange(request);
+        if (response.status < 200 || response.status >= 300) {
+            throw new IllegalStateException("MoviePilot API 返回 HTTP " + response.status);
+        }
         try {
-            var response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new IllegalStateException("MoviePilot API 返回 HTTP " + response.statusCode());
-            }
-            JsonObject body = GsonStatic.GSON.fromJson(response.body(), JsonObject.class);
+            JsonObject body = GsonStatic.GSON.fromJson(response.body, JsonObject.class);
             if (body == null) throw new IllegalArgumentException();
             return body;
+        } catch (com.google.gson.JsonParseException | IllegalArgumentException e) {
+            throw new IllegalStateException("MoviePilot API 响应格式无效");
+        }
+    }
+
+    private HttpText exchange(HttpRequest request) {
+        try {
+            var response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return new HttpText(response.statusCode(), response.body());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("MoviePilot 请求已中断");
@@ -224,8 +414,6 @@ public class MoviePilotStrmClient {
             String reason = cause instanceof UnresolvedAddressException || cause instanceof java.net.UnknownHostException
                     ? "无法解析 MoviePilot 地址" : "MoviePilot 网络请求失败";
             throw new IllegalStateException(reason + "（" + cause.getClass().getSimpleName() + "）");
-        } catch (com.google.gson.JsonParseException | IllegalArgumentException e) {
-            throw new IllegalStateException("MoviePilot API 响应格式无效");
         }
     }
 }

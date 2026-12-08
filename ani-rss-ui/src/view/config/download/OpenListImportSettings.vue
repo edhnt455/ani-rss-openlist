@@ -20,6 +20,10 @@
         <el-input v-model.trim="config.moviePilotPanRoot" placeholder="/Media/Animation/Link"/>
         <el-text size="small" type="info">填写上面目录在 115 网盘中的实际路径。</el-text>
       </SettingsItem>
+      <SettingsItem label="MoviePilot 115 存储">
+        <el-input v-model.trim="config.moviePilotStorage" placeholder="115网盘Plus"/>
+        <el-text size="small" type="info">STRM 生成后会登记一条整理记录，供 P115StrmHelper 联动删除。这里填 MoviePilot 里该 115 存储的名称，需能解析成 u115、115网盘Plus 或 CloudDrive储存。MoviePilot v2 没有登记接口，STRM 仍会生成。</el-text>
+      </SettingsItem>
       <SettingsItem label="STRM 输出目录">
         <el-input v-model.trim="config.openListStrmRoot" placeholder="/volume4/Media/Animation/Strm"/>
         <el-text size="small" type="info">MP 和 Ani-RSS 使用同一个绝对路径，将 /volume4/Media:/volume4/Media 挂载到两个容器。</el-text>
@@ -50,8 +54,8 @@ const loading = ref(false)
 async function test() {
   loading.value = true
   try {
-    const {openListStrmRoot, moviePilotHost, moviePilotApiKey, openListStrmCloudRoot, moviePilotPanRoot} = config
-    await testOpenListImport({openListStrmRoot, moviePilotHost, moviePilotApiKey, openListStrmCloudRoot, moviePilotPanRoot})
+    const {openListStrmRoot, moviePilotHost, moviePilotApiKey, openListStrmCloudRoot, moviePilotPanRoot, moviePilotStorage} = config
+    await testOpenListImport({openListStrmRoot, moviePilotHost, moviePilotApiKey, openListStrmCloudRoot, moviePilotPanRoot, moviePilotStorage})
     ElMessage.success('STRM 目录可读取，MoviePilot 插件已启用且 115 客户端已初始化')
   } catch {
     // The API client shows the error message.

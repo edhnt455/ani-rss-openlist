@@ -6,6 +6,8 @@ import ani.rss.download.OpenListTaskStore;
 import ani.rss.entity.Ani;
 import ani.rss.entity.Config;
 import ani.rss.entity.Item;
+import ani.rss.service.MoviePilotStrmClient.TransferHistory;
+import ani.rss.service.MoviePilotStrmClient.UnsupportedHistory;
 import ani.rss.entity.torrent.TorrentsInfo;
 import ani.rss.enums.NotificationStatusEnum;
 import ani.rss.enums.TorrentsStateEnum;
@@ -15,7 +17,10 @@ import ani.rss.util.other.ItemsUtil;
 import ani.rss.util.other.NotificationUtil;
 import ani.rss.util.other.TorrentMetadata;
 import ani.rss.util.other.TorrentUtil;
+import cn.hutool.core.date.DateUtil;
 import cn.hutool.core.io.FileUtil;
+import wushuo.tmdb.api.entity.Tmdb;
+import wushuo.tmdb.api.enums.TmdbTypeEnum;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,6 +44,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
@@ -57,6 +63,7 @@ public class EpisodeImportService {
     private final ExecutorService workers = Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
     private final ExecutorService requests = Executors.newVirtualThreadPerTaskExecutor();
     private final ConcurrentHashMap<Key, FutureTask<Void>> generation = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Key, FutureTask<Void>> historyJobs = new ConcurrentHashMap<>();
     private final AtomicBoolean scheduled = new AtomicBoolean();
     private final ReentrantLock coordinator = new ReentrantLock();
     private volatile Key active;
@@ -76,7 +83,7 @@ public class EpisodeImportService {
     }
 
     public record Row(double episode, String name, String status, String detail, String strm,
-                      boolean current, boolean overdue, long waitingSince, Integer progress) {}
+                      boolean current, boolean overdue, long waitingSince, Integer progress, String history) {}
     public record View(boolean openList, boolean enabled, List<Row> rows) {}
     private record Selection(Ani ani, Episode episode) {}
 
@@ -96,16 +103,21 @@ public class EpisodeImportService {
         String problem = enabled(ani) ? configProblem() : null;
         for (Episode episode : episodes) {
             var task = findTask(episode, tasks);
+            String detail = excluded(ani, episode) ? "订阅设置已排除本集"
+                    : problem != null && !completed(episode) ? problem : episode.detail();
+            if ((detail == null || detail.isBlank()) && episode.historyError() != null
+                    && !"recorded".equals(episode.history())) {
+                detail = episode.historyError();
+            }
             rows.add(new Row(episode.key().number(), episode.item().getReName(), episode.status().name(),
-                    excluded(ani, episode) ? "订阅设置已排除本集"
-                            : problem != null && !completed(episode) ? problem : episode.detail(), episode.strm(),
-                    episode.key().equals(active), episode.overdue(), episode.waitingSince(), task == null ? null : task.getProgress()));
+                    detail, episode.strm(), episode.key().equals(active), episode.overdue(), episode.waitingSince(),
+                    task == null ? null : task.getProgress(), episode.history()));
         }
         for (var task : tasks) {
             if (episodes.stream().anyMatch(episode -> matchesTask(episode, task))) continue;
             String status = task.isCompleted() ? Status.ARCHIVED.name()
                     : "Failed".equals(task.getState()) ? Status.FAILED.name() : Status.DOWNLOADING.name();
-            rows.add(new Row(0, task.getName(), status, task.getError(), null, false, false, 0, task.getProgress()));
+            rows.add(new Row(0, task.getName(), status, task.getError(), null, false, false, 0, task.getProgress(), null));
         }
         return new View(true, enabled(ani), rows);
     }
@@ -144,11 +156,16 @@ public class EpisodeImportService {
     void requestRetry(Ani ani, double episode) {
         var key = new Key(ani.getId(), ani.getSeason(), episode);
         Episode row = store.get(key);
-        if (row == null || row.status() != Status.FAILED) throw new IllegalArgumentException("这集当前不需要重试，请刷新状态");
+        if (row == null || (row.status() != Status.FAILED && !"exhausted".equals(row.history()))) {
+            throw new IllegalArgumentException("这集当前不需要重试，请刷新状态");
+        }
         if (!Boolean.TRUE.equals(ani.getEnable())) throw new IllegalArgumentException("请先启用订阅");
         var request = generation.remove(key);
         if (request != null) request.cancel(true);
-        store.update(key, old -> old.status() == Status.FAILED ? old.retry() : old);
+        var pendingHistory = historyJobs.remove(key);
+        if (pendingHistory != null) pendingHistory.cancel(true);
+        if (row.status() == Status.FAILED) store.update(key, old -> old.status() == Status.FAILED ? old.retry() : old);
+        else store.update(key, old -> "exhausted".equals(old.history()) ? old.retryHistory() : old);
     }
 
     @Scheduled(initialDelay = 5000, fixedDelay = 2000)
@@ -173,6 +190,16 @@ public class EpisodeImportService {
     public void stop() {
         workers.shutdownNow();
         requests.shutdownNow();
+        awaitStopped(workers);
+        awaitStopped(requests);
+    }
+
+    private static void awaitStopped(ExecutorService executor) {
+        try {
+            if (!executor.awaitTermination(5, TimeUnit.SECONDS)) log.warn("OpenList STRM 后台任务停止超时");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void wake() {
@@ -201,7 +228,7 @@ public class EpisodeImportService {
             lastConfigProblem = null;
             for (int i = 0; i < 100 && !Thread.currentThread().isInterrupted(); i++) {
                 Selection next = next();
-                if (next == null) { active = null; return; }
+                if (next == null) { active = null; schedulePendingHistory(); return; }
                 Episode row = next.episode();
                 if (row.turn() == 0) row = store.startTurn(row.key());
                 active = row.key();
@@ -219,8 +246,9 @@ public class EpisodeImportService {
                     }
                 }
                 sendPending(next.ani());
-                if (!keepGoing) return;
+                if (!keepGoing) { schedulePendingHistory(); return; }
             }
+            schedulePendingHistory();
         } finally { coordinator.unlock(); }
     }
 
@@ -596,4 +624,120 @@ public class EpisodeImportService {
     }
 
     private static String taskId(Episode row, OpenListTaskStore.Task task) { return task == null ? row.taskId() : task.getId(); }
+
+    private void schedulePendingHistory() {
+        for (Ani ani : AniUtil.ANI_LIST) {
+            if (!enabled(ani) || !Boolean.TRUE.equals(ani.getEnable())) continue;
+            for (Episode row : list(ani)) scheduleHistory(ani, row);
+        }
+    }
+
+    private void scheduleHistory(Ani ani, Episode row) {
+        if (!needsHistory(row) || historical(row) || !strmReady(row)) return;
+        FutureTask<Void> strm = generation.get(row.key());
+        if (strm != null && !strm.isDone()) return;
+        if (historyJobs.get(row.key()) != null) return;
+        if (row.historyAttempts() >= MAX_ATTEMPTS) {
+            store.update(row.key(), old -> old.historyState("exhausted", exhaustedHistory(old.historyError())));
+            return;
+        }
+        Episode attempt = store.update(row.key(), Episode::historyAttempt);
+        if (attempt == null) return;
+        FutureTask<Void> request = new FutureTask<>(() -> {
+            registerHistory(ani, attempt);
+            return null;
+        });
+        if (historyJobs.putIfAbsent(attempt.key(), request) != null) return;
+        try {
+            requests.execute(request);
+        } catch (RejectedExecutionException e) {
+            historyJobs.remove(attempt.key(), request);
+            if (!requests.isShutdown()) throw e;
+        }
+    }
+
+    private void registerHistory(Ani ani, Episode row) {
+        try {
+            String currentPath = downloadService.getDownloadPath(ani);
+            OpenList.EpisodeArchive archive = openList.checkEpisodeArchive(
+                    MoviePilotStrmClient.cloudPath(currentPath), videoMatcher(ani, row.item()));
+            if (archive.problem() != null || archive.videos().size() != 1) {
+                failHistory(row, archive.problem() != null ? archive.problem() : "整理记录需要唯一的网盘视频");
+                return;
+            }
+            MoviePilotStrmClient.Plan plan = MoviePilotStrmClient.plan(CONFIG, archive.videos());
+            OpenListTaskStore.Task task = findTask(row, openList.episodeTasks(row.savePath()));
+            TransferHistory history = MoviePilotStrmClient.transferHistory(CONFIG, row.historySource(),
+                    task == null ? null : task.getStagingPath(), plan, historyTitle(ani), historyYear(ani),
+                    historyMediaId(ani), movie(ani), row.key().season(), row.key().number());
+            store.update(row.key(), old -> old.rememberHistorySource(history.source()));
+            Config snapshot = new Config().setMoviePilotHost(CONFIG.getMoviePilotHost())
+                    .setMoviePilotApiKey(CONFIG.getMoviePilotApiKey());
+            moviePilot.recordTransfer(snapshot, history);
+            store.update(row.key(), old -> old.historyState("recorded", null));
+            log.info("已登记 MoviePilot 整理记录 episode={} dest={}", row.item().getReName(), history.destination());
+        } catch (UnsupportedHistory e) {
+            store.update(row.key(), old -> old.historyState("unsupported",
+                    "当前 MoviePilot 没有整理记录登记接口，联动删除无法匹配本集"));
+            log.warn("MoviePilot 不支持整理记录登记，联动删除无法匹配 episode={}", row.item().getReName());
+        } catch (RuntimeException e) {
+            failHistory(row, failureDetail(e));
+        } finally {
+            historyJobs.remove(row.key());
+        }
+    }
+
+    private void failHistory(Episode row, String reason) {
+        String text = "联动删除未登记整理记录 · " + (reason == null || reason.isBlank() ? "MoviePilot 请求失败" : reason);
+        store.update(row.key(), old -> {
+            String message = old.historyAttempts() >= MAX_ATTEMPTS ? exhaustedHistory(text) : text + " · 等待重试";
+            String state = old.historyAttempts() >= MAX_ATTEMPTS ? "exhausted" : null;
+            return old.historyState(state, message);
+        });
+        log.warn("MoviePilot 整理记录未登记 episode={} attempt={}/{} reason={}",
+                row.item().getReName(), row.historyAttempts(), MAX_ATTEMPTS, reason);
+    }
+
+    private static String exhaustedHistory(String reason) {
+        String text = reason == null || reason.isBlank() ? "联动删除未登记整理记录" : reason.replace(" · 等待重试", "");
+        return text.contains("已重试 3 次") ? text : text + " · 已重试 3 次";
+    }
+
+    private static boolean needsHistory(Episode row) {
+        return row.history() == null;
+    }
+
+    private static boolean historical(Episode row) {
+        return row.startedAt() == 0 && row.waitingSince() == 0 && row.strmAttempts() == 0 && !row.manualRetry();
+    }
+
+    private static boolean strmReady(Episode row) {
+        try {
+            return row.strm() != null && Files.isRegularFile(MoviePilotStrmClient.strmPath(CONFIG, row.strm()));
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static String historyTitle(Ani ani) {
+        Tmdb tmdb = ani.getTmdb();
+        if (tmdb != null && tmdb.getName() != null && !tmdb.getName().isBlank()) return tmdb.getName();
+        return ani.getTitle();
+    }
+
+    private static String historyYear(Ani ani) {
+        Tmdb tmdb = ani.getTmdb();
+        if (tmdb == null || tmdb.getDate() == null) return null;
+        return String.valueOf(DateUtil.year(tmdb.getDate()));
+    }
+
+    private static String historyMediaId(Ani ani) {
+        Tmdb tmdb = ani.getTmdb();
+        return tmdb == null ? null : tmdb.getId();
+    }
+
+    private static boolean movie(Ani ani) {
+        Tmdb tmdb = ani.getTmdb();
+        return tmdb != null && tmdb.getTmdbType() == TmdbTypeEnum.MOVIE;
+    }
 }

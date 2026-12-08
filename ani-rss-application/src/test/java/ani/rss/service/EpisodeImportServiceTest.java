@@ -15,6 +15,8 @@ import ani.rss.util.basic.HttpReq;
 import ani.rss.util.other.AniUtil;
 import ani.rss.util.other.ConfigUtil;
 import ani.rss.util.other.NotificationUtil;
+import wushuo.tmdb.api.entity.Tmdb;
+import wushuo.tmdb.api.enums.TmdbTypeEnum;
 import ani.rss.util.other.TorrentUtil;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.ObjectUtil;
@@ -541,6 +543,69 @@ class EpisodeImportServiceTest {
     }
 
     @Test
+    void strmFileStillCompletesWhenTransferHistoryIsRegisteredForLinkedDelete() throws Exception {
+        Ani a = seed("a", "番剧 A", 2);
+        a.setTmdb(new Tmdb().setId("1396").setName("番剧 A").setTmdbType(TmdbTypeEnum.TV));
+        try (var aniUtil = mockStatic(AniUtil.class); var torrents = mockStatic(TorrentUtil.class);
+             var notifications = mockStatic(NotificationUtil.class)) {
+            torrents.when(() -> TorrentUtil.getTorrent(any(), any())).thenReturn(torrent);
+            drain(() -> "recorded".equals(row(a, 1).history()) && completed(row(a, 2)));
+            assertEquals(STRM_READY, row(a, 1).status());
+            var history = org.mockito.ArgumentCaptor.forClass(MoviePilotStrmClient.TransferHistory.class);
+            verify(moviePilot, atLeastOnce()).recordTransfer(any(), history.capture());
+            var recorded = history.getAllValues().stream().filter(item -> "E01".equals(item.episodes())).findFirst().orElseThrow();
+            assertEquals("115网盘Plus", recorded.storage());
+            assertEquals("/Media/Animation/Link/番剧 A/Season 1/番剧 A - S01E01.mkv", recorded.destination());
+            assertEquals("/Media/Animation/Link/番剧 A/Season 1/.ani-rss-openlist-source/番剧 A - S01E01.mkv", recorded.source());
+            assertEquals("番剧 A", recorded.title());
+            assertEquals("1396", recorded.mediaId());
+            assertEquals("电视剧", recorded.type());
+            assertEquals("S01", recorded.seasons());
+            assertEquals("E01", recorded.episodes());
+            assertEquals(STRM_READY, row(a, 2).status(), "History registration must not hold the next episode");
+        }
+    }
+
+    @Test
+    void historyFailureStaysVisibleWithoutRevokingStrmAndCanBeRetried() throws Exception {
+        Ani a = seed("a", "番剧 A", 1);
+        a.setTmdb(new Tmdb().setId("1396").setName("番剧 A"));
+        doThrow(new IllegalStateException("MoviePilot API 返回 HTTP 422 · 目标文件不存在"))
+                .when(moviePilot).recordTransfer(any(), any());
+        try (var aniUtil = mockStatic(AniUtil.class); var torrents = mockStatic(TorrentUtil.class);
+             var notifications = mockStatic(NotificationUtil.class)) {
+            torrents.when(() -> TorrentUtil.getTorrent(any(), any())).thenReturn(torrent);
+            drain(() -> "exhausted".equals(row(a, 1).history()));
+            assertEquals(STRM_READY, row(a, 1).status());
+            assertTrue(service.view(a).rows().getFirst().detail().contains("目标文件不存在"));
+            assertTrue(service.view(a).rows().getFirst().detail().contains("已重试 3 次"));
+            verify(moviePilot, times(4)).recordTransfer(any(), any());
+            doNothing().when(moviePilot).recordTransfer(any(), any());
+            service.requestRetry(a, 1);
+            drain(() -> "recorded".equals(row(a, 1).history()));
+            assertEquals(STRM_READY, row(a, 1).status());
+            assertNull(service.view(a).rows().getFirst().detail());
+        }
+    }
+
+    @Test
+    void moviePilotWithoutHistoryApiKeepsStrmSuccess() throws Exception {
+        Ani a = seed("a", "番剧 A", 1);
+        a.setTmdb(new Tmdb().setId("1396").setName("番剧 A"));
+        doThrow(new MoviePilotStrmClient.UnsupportedHistory()).when(moviePilot).recordTransfer(any(), any());
+        try (var aniUtil = mockStatic(AniUtil.class); var torrents = mockStatic(TorrentUtil.class);
+             var notifications = mockStatic(NotificationUtil.class)) {
+            torrents.when(() -> TorrentUtil.getTorrent(any(), any())).thenReturn(torrent);
+            drain(() -> "unsupported".equals(row(a, 1).history()));
+            assertEquals(STRM_READY, row(a, 1).status());
+            verify(moviePilot, times(1)).recordTransfer(any(), any());
+            service.process();
+            verify(moviePilot, times(1)).recordTransfer(any(), any());
+            assertTrue(service.view(a).rows().getFirst().detail().contains("没有整理记录登记接口"));
+        }
+    }
+
+    @Test
     void legacyRowsRemainReadableAndRssRediscoveryCannotResetRetryBudget() {
         Ani a = seed("a", "番剧 A", 1);
         Key key = new Key(a.getId(), 1, 1);
@@ -552,6 +617,8 @@ class EpisodeImportServiceTest {
         Episode legacy = GsonStatic.GSON.fromJson(json, Episode.class);
         assertEquals(0, legacy.downloadAttempts());
         assertEquals(0, legacy.turn());
+        assertEquals(0, legacy.historyAttempts());
+        assertNull(legacy.history());
         assertNotNull(legacy.notices());
     }
 

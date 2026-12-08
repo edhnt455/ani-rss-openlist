@@ -113,6 +113,7 @@ export let configData = {
     "moviePilotApiKey": "",
     "openListStrmCloudRoot": "/115/Media/Animation/Link",
     "moviePilotPanRoot": "/Media/Animation/Link",
+    "moviePilotStorage": "115网盘Plus",
     "openListImportTimeoutMinutes": 30,
     "configBackup": false,
     "configBackupDay": 7,

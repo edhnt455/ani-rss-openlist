@@ -637,6 +637,12 @@ public class Config implements Serializable {
     private String moviePilotApiKey;
     private String openListStrmCloudRoot;
     private String moviePilotPanRoot;
+    /**
+     * MoviePilot 存储标识。登记整理记录后会按这个标识解析，联动删除只接受
+     * u115、115网盘Plus、CloudDrive储存 这几个解析结果。
+     */
+    @Schema(description = "MoviePilot 115 存储名，供整理记录和联动删除使用")
+    private String moviePilotStorage;
     private String embyImportHost;
     @Schema(description = "Emby API 密钥，供媒体库读取和刷新通知使用")
     private String embyImportApiKey;

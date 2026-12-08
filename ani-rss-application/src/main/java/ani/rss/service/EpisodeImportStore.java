@@ -27,7 +27,8 @@ final class EpisodeImportStore {
 
     record Episode(Key key, Item item, String savePath, Status status, long startedAt, long waitingSince,
                    boolean archived, boolean overdue, boolean manualRetry, String taskId, String strm, String detail,
-                   List<Notice> notices, int downloadAttempts, int strmAttempts, long attemptStartedAt, long turn) {
+                   List<Notice> notices, int downloadAttempts, int strmAttempts, long attemptStartedAt, long turn,
+                   String historySource, String history, int historyAttempts, String historyError) {
         Episode {
             notices = notices == null ? List.of() : List.copyOf(notices);
         }
@@ -35,12 +36,14 @@ final class EpisodeImportStore {
         Episode progress(Status status, long startedAt, long waitingSince, boolean overdue,
                          boolean manualRetry, String taskId, String strm, String detail) {
             return new Episode(key, item, savePath, status, startedAt, waitingSince, archived, overdue,
-                    manualRetry, taskId, strm, detail, notices, downloadAttempts, strmAttempts, attemptStartedAt, turn);
+                    manualRetry, taskId, strm, detail, notices, downloadAttempts, strmAttempts, attemptStartedAt, turn,
+                    historySource, history, historyAttempts, historyError);
         }
 
         Episode verifiedArchive() {
             return new Episode(key, item, savePath, status, startedAt, waitingSince, true, overdue,
-                    manualRetry, taskId, strm, detail, notices, downloadAttempts, strmAttempts, attemptStartedAt, turn);
+                    manualRetry, taskId, strm, detail, notices, downloadAttempts, strmAttempts, attemptStartedAt, turn,
+                    historySource, history, historyAttempts, historyError);
         }
 
         Episode notice(Notice notice) {
@@ -51,38 +54,68 @@ final class EpisodeImportStore {
 
         Episode withNotices(List<Notice> pending) {
             return new Episode(key, item, savePath, status, startedAt, waitingSince, archived, overdue,
-                    manualRetry, taskId, strm, detail, pending, downloadAttempts, strmAttempts, attemptStartedAt, turn);
+                    manualRetry, taskId, strm, detail, pending, downloadAttempts, strmAttempts, attemptStartedAt, turn,
+                    historySource, history, historyAttempts, historyError);
         }
 
         Episode withTurn(long value) {
             return new Episode(key, item, savePath, status, startedAt, waitingSince, archived, overdue,
-                    manualRetry, taskId, strm, detail, notices, downloadAttempts, strmAttempts, attemptStartedAt, value);
+                    manualRetry, taskId, strm, detail, notices, downloadAttempts, strmAttempts, attemptStartedAt, value,
+                    historySource, history, historyAttempts, historyError);
         }
 
         Episode downloadAttempt(long now) {
             return new Episode(key, item, savePath, Status.DOWNLOADING, now, waitingSince, archived, false,
-                    manualRetry, taskId, strm, null, notices, downloadAttempts + 1, strmAttempts, attemptStartedAt, turn);
+                    manualRetry, taskId, strm, null, notices, downloadAttempts + 1, strmAttempts, attemptStartedAt, turn,
+                    historySource, history, historyAttempts, historyError);
         }
 
         Episode generationAttempt(long now, String expected) {
             return new Episode(key, item, savePath, Status.GENERATING, startedAt,
                     waitingSince > 0 ? waitingSince : now, true, false, manualRetry, taskId, expected,
-                    "等待 MoviePilot 生成 STRM（第 " + (strmAttempts + 1) + "/4 次）", notices, downloadAttempts, strmAttempts + 1, now, turn);
+                    "等待 MoviePilot 生成 STRM（第 " + (strmAttempts + 1) + "/4 次）", notices,
+                    downloadAttempts, strmAttempts + 1, now, turn, historySource, history, historyAttempts, historyError);
         }
 
         Episode retry() {
             return new Episode(key, item, savePath, archived ? Status.ARCHIVED : Status.QUEUED, 0, 0,
-                    archived, false, true, taskId, strm, null, notices, 0, 0, 0, 0);
+                    archived, false, true, taskId, strm, null, notices, 0, 0, 0, 0, null, null, 0, null);
         }
 
         Episode switchDownloadPath(String path) {
             return new Episode(key, item, path, Status.QUEUED, 0, 0,
-                    false, false, manualRetry, null, strm, null, notices, 0, 0, 0, turn);
+                    false, false, manualRetry, null, strm, null, notices, 0, 0, 0, turn, null, null, 0, null);
         }
 
         Episode needsDownload() {
             return new Episode(key, item, savePath, Status.QUEUED, 0, 0,
-                    false, false, manualRetry, null, strm, null, notices, downloadAttempts, strmAttempts, attemptStartedAt, turn);
+                    false, false, manualRetry, null, strm, null, notices, downloadAttempts, strmAttempts,
+                    attemptStartedAt, turn, null, null, 0, null);
+        }
+
+        Episode historyAttempt() {
+            return new Episode(key, item, savePath, status, startedAt, waitingSince, archived, overdue,
+                    manualRetry, taskId, strm, detail, notices, downloadAttempts, strmAttempts, attemptStartedAt, turn,
+                    historySource, history, historyAttempts + 1, null);
+        }
+
+        Episode rememberHistorySource(String source) {
+            if (historySource != null && !historySource.isBlank()) return this;
+            return new Episode(key, item, savePath, status, startedAt, waitingSince, archived, overdue,
+                    manualRetry, taskId, strm, detail, notices, downloadAttempts, strmAttempts, attemptStartedAt, turn,
+                    source, history, historyAttempts, historyError);
+        }
+
+        Episode historyState(String state, String error) {
+            return new Episode(key, item, savePath, status, startedAt, waitingSince, archived, overdue,
+                    manualRetry, taskId, strm, detail, notices, downloadAttempts, strmAttempts, attemptStartedAt, turn,
+                    historySource, state, historyAttempts, error);
+        }
+
+        Episode retryHistory() {
+            return new Episode(key, item, savePath, status, startedAt, waitingSince, archived, overdue,
+                    manualRetry, taskId, strm, detail, notices, downloadAttempts, strmAttempts, attemptStartedAt, turn,
+                    historySource, null, 0, null);
         }
     }
 
@@ -133,7 +166,9 @@ final class EpisodeImportStore {
                     && queued.turn() == 0 && !queued.manualRetry()) {
                 changed.put(key, new Episode(key, item, path, Status.QUEUED, 0, 0,
                         false, false, false, null, null, queued == null ? null : queued.detail(),
-                        queued == null ? List.of() : queued.notices(), 0, 0, 0, 0));
+                        queued == null ? List.of() : queued.notices(), 0, 0, 0, 0,
+                        queued == null ? null : queued.historySource(), queued == null ? null : queued.history(),
+                        queued == null ? 0 : queued.historyAttempts(), queued == null ? null : queued.historyError()));
             }
         }
         commit(changed);
