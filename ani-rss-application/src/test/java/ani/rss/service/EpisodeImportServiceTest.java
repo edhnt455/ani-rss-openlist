@@ -452,6 +452,7 @@ class EpisodeImportServiceTest {
     @Test
     void changedPathKeepsWaitingForSubmittedGenerationAndAcceptsItsOutput() throws Exception {
         Ani a = seed("a", "番剧 A", 1);
+        a.setTmdb(new Tmdb().setId("1396").setName("番剧 A").setTmdbType(TmdbTypeEnum.TV));
         archive(a, item(a, 1));
         var requested = new CountDownLatch(1);
         doAnswer(call -> { requested.countDown(); return null; }).when(moviePilot).generate(any(), any());
@@ -460,15 +461,18 @@ class EpisodeImportServiceTest {
             assertTrue(requested.await(2, TimeUnit.SECONDS));
             String expected = row(a, 1).strm();
             String target = cloud(a).replace("/Season 1", "/新目录/Season 1");
+            files.put(target, List.of(video(target, item(a, 1).getReName() + ".mkv")));
             when(downloads.getDownloadPath(a)).thenReturn(target);
             service.process();
             assertEquals(GENERATING, row(a, 1).status());
+            verify(openList, never()).checkEpisodeArchive(eq(target), any());
             write(expected);
             service.process();
             assertEquals(STRM_READY, row(a, 1).status());
             assertEquals(expected, row(a, 1).strm());
+            drain(() -> "recorded".equals(row(a, 1).history()));
             verify(moviePilot, times(1)).generate(any(), any());
-            verify(openList, never()).checkEpisodeArchive(eq(target), any());
+            verify(openList, times(1)).checkEpisodeArchive(eq(target), any());
             verify(openList, never()).downloadEpisode(any(), any(), anyString(), any(), nullable(String.class), anyBoolean(), anyLong());
         }
     }
