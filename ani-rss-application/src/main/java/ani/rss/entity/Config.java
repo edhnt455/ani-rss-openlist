@@ -9,6 +9,7 @@ import lombok.Data;
 import lombok.experimental.Accessors;
 
 import java.io.Serializable;
+import java.net.Proxy;
 import java.util.List;
 
 /**
@@ -297,6 +298,12 @@ public class Config implements Serializable {
     private String proxyPassword;
 
     /**
+     * 代理类型
+     */
+    @Schema(description = "代理类型")
+    private Proxy.Type proxyType;
+
+    /**
      * 同时下载数量限制
      */
     @Schema(description = "同时下载数量限制")
@@ -514,6 +521,12 @@ public class Config implements Serializable {
      */
     @Schema(description = "自定义 CSS")
     private String customCss;
+
+    /**
+     * 当前选中的界面主题
+     */
+    @Schema(description = "主题")
+    private Theme theme;
 
     /**
      * 自定义JS

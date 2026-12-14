@@ -189,9 +189,19 @@ class Upstream360NotificationTest {
         assertNotEquals(astrbotKey, NotificationUtil.completionChannelKey(0, ObjectUtil.clone(astrbot).setAstrBotImage(false)));
     }
 
+    @Test void pluginNotificationUsesDynamicRegistry() {
+        var config = NotificationConfig.createNotificationConfig()
+                .setNotificationType(NotificationTypeEnum.PLUGIN).setPluginName("example");
+        var sender = org.mockito.Mockito.mock(AstrBotNotification.class);
+        try (var registry = org.mockito.Mockito.mockStatic(ani.rss.service.PluginService.class)) {
+            registry.when(() -> ani.rss.service.PluginService.getNotificationPlugin("example")).thenReturn(sender);
+            assertSame(sender, NotificationUtil.resolveNotification(config));
+        }
+    }
+
     @Test void allSupportedChannelTypesRemainRegistered() {
         for (NotificationTypeEnum type : NotificationTypeEnum.values()) {
-            if (type != NotificationTypeEnum.SYSTEM) assertNotNull(NotificationUtil.NOTIFICATION_MAP.get(type));
+            if (type != NotificationTypeEnum.SYSTEM && type != NotificationTypeEnum.PLUGIN) assertNotNull(NotificationUtil.NOTIFICATION_MAP.get(type));
         }
         assertNull(NotificationUtil.NOTIFICATION_MAP.get(NotificationTypeEnum.SYSTEM));
         assertEquals(AstrBotNotification.class, NotificationUtil.NOTIFICATION_MAP.get(NotificationTypeEnum.ASTRBOT));
@@ -204,7 +214,7 @@ class Upstream360NotificationTest {
         assertEquals(NotificationTypeEnum.SYSTEM, legacy.getNotificationType());
         var result = new NotificationController().testNotification(legacy);
         assertEquals(500, result.getCode());
-        assertEquals("该通知类型已不受支持", result.getMessage());
+        assertEquals("该通知类型或插件已不受支持", result.getMessage());
     }
 
     private static void reply(HttpExchange exchange, int status, String json) throws IOException {

@@ -1,7 +1,14 @@
 package ani.rss.service;
 
 import ani.rss.commons.GroupRegexUtils;
+import ani.rss.config.AniRssProperties;
 import ani.rss.entity.*;
+import ani.rss.entity.dto.RssSourceGroupQueryDTO;
+import ani.rss.entity.dto.RssSourceQueryDTO;
+import ani.rss.entity.source.RssSourceCatalog;
+import ani.rss.entity.source.RssSourceConverter;
+import ani.rss.entity.source.RssSourceGroup;
+import ani.rss.enums.RssSourceTypeEnum;
 import ani.rss.util.basic.HttpReq;
 import ani.rss.util.other.AniUtil;
 import ani.rss.util.other.BgmUtil;
@@ -31,16 +38,50 @@ import java.util.stream.Collectors;
 
 @Slf4j
 @Service
-public class MikanService {
+public class MikanService implements RssSourceProvider {
 
     @Resource
     private CacheService cacheService;
 
+    @Override
+    public RssSourceTypeEnum type() {
+        return RssSourceTypeEnum.MIKAN;
+    }
+
+    @Override
+    public RssSourceCatalog listCatalog(RssSourceQueryDTO query) {
+        String text = StrUtil.blankToDefault(query.getText(), "");
+        Mikan.Season season = resolveSeason(query);
+        return RssSourceConverter.fromMikan(list(text, season));
+    }
+
+    @Override
+    public List<RssSourceGroup> listGroups(RssSourceGroupQueryDTO query) {
+        return RssSourceConverter.fromMikanGroups(getGroups(query.getId()));
+    }
+
+    /**
+     * 解析统一查询参数中的季度信息，兼容 "2026 春" 组合写法与 year/season 独立传参
+     */
+    private static Mikan.Season resolveSeason(RssSourceQueryDTO query) {
+        Mikan.Season season = new Mikan.Season();
+        Integer year = query.getYear();
+        String seasonStr = StrUtil.trimToEmpty(query.getSeason());
+        if (Objects.isNull(year) && StrUtil.isNotBlank(seasonStr)) {
+            List<String> parts = StrUtil.splitTrim(seasonStr, ' ');
+            if (parts.size() >= 2 && parts.get(0).matches("\\d{4}")) {
+                year = Integer.parseInt(parts.get(0));
+                seasonStr = parts.get(1);
+            }
+        }
+        return season.setYear(year).setSeason(seasonStr);
+    }
+
     public static String getMikanHost() {
         Config config = ConfigUtil.CONFIG;
+        String defaultHost = AniRssProperties.current().getSources().getMikan().normalizedHost();
         String mikanHost = config.getMikanHost();
-        mikanHost = StrUtil.blankToDefault(mikanHost, "https://mikanani.me");
-        return mikanHost;
+        return AniRssProperties.trimTrailingSlash(mikanHost, defaultHost);
     }
 
     /**
@@ -182,8 +223,10 @@ public class MikanService {
                         }
                         Elements lis = el.select("li");
                         for (Element li : lis) {
+                            // 列表为 460 缩略图，改用详情页海报尺寸
                             String img = getMikanHost() + li.selectFirst("span")
                                     .attr("data-src");
+                            img = StrUtil.subBefore(img, "?", false) + "?width=460&height=640&format=webp";
                             Elements aa = li.select("a");
                             if (aa.isEmpty()) {
                                 continue;

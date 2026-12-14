@@ -187,7 +187,8 @@ class OpenListUpstreamCompatibilityTest {
         BaseDownload downloader = mock(type);
         try (var spring = mockStatic(SpringUtil.class); var config = mockStatic(ConfigUtil.class)) {
             configured.setDownloadToolType(selection);
-            spring.when(() -> SpringUtil.getBean(type)).thenAnswer(invocation -> downloader);
+            spring.when(() -> SpringUtil.getBeansOfType(BaseDownload.class))
+                    .thenReturn(java.util.Map.of(type.getSimpleName(), downloader));
             TorrentUtil.loadDownloadTool();
             assertSame(downloader, downloadField.get(null));
             if (migration) {

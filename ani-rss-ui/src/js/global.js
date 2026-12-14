@@ -53,6 +53,11 @@ const startupPage = useLocalStorage('startup-page', '/home')
 const showLastDownloadTime = useLocalStorage("show-last-download-time", true);
 
 /**
+ * 圣诞节雪花效果
+ */
+const snowEffect = useLocalStorage('snow-effect', 'auto')
+
+/**
  * 强调色
  */
 const color = useLocalStorage('--el-color-primary', '#409eff')
@@ -76,7 +81,9 @@ const initTheme = () => {
         onChanged: dark => {
             // 自动根据夜间模式修改沉浸式状态栏
             const meta = document.getElementById('themeColorMeta');
-            meta.content = dark ? '#000000' : '#ffffff';
+            if (meta) {
+                meta.content = dark ? '#0b0e14' : '#f4f6fa';
+            }
         }
     })
 
@@ -147,6 +154,57 @@ const toApiFile = filename => {
     })
 }
 
+/**
+ * 立即切换主题样式表（保持在 custom.css 之前，避免覆盖自定义 CSS）
+ */
+const applyThemeUrl = (url = '', t) => {
+    const rawUrl = (url || '').trim()
+    const existingLinks = Array.from(
+        document.querySelectorAll('link[data-ani-rss-theme], link[rel="stylesheet"][href*="/api/theme.css"]')
+    )
+
+    if (!rawUrl) {
+        existingLinks.forEach(link => link.remove())
+        return
+    }
+
+    const timestamp = t ?? Date.now()
+    const separator = rawUrl.includes('?') ? '&' : '?'
+    const nextUrl = `${rawUrl}${separator}t=${timestamp}`
+
+    if (existingLinks.length === 1 && existingLinks[0].getAttribute('href') === nextUrl) {
+        return
+    }
+
+    const nextLink = document.createElement('link')
+    nextLink.rel = 'stylesheet'
+    nextLink.href = nextUrl
+    nextLink.dataset.aniRssTheme = 'true'
+
+    const cleanup = () => {
+        existingLinks.forEach(link => {
+            if (link !== nextLink) {
+                link.remove()
+            }
+        })
+    }
+
+    nextLink.addEventListener('load', cleanup, {once: true})
+    nextLink.addEventListener('error', cleanup, {once: true})
+
+    const anchor = existingLinks[existingLinks.length - 1]
+    if (anchor && anchor.parentNode) {
+        anchor.parentNode.insertBefore(nextLink, anchor.nextSibling)
+    } else {
+        const customCssLink = document.querySelector('link[rel="stylesheet"][href*="/api/custom.css"]')
+        if (customCssLink && customCssLink.parentNode) {
+            customCssLink.parentNode.insertBefore(nextLink, customCssLink)
+        } else {
+            document.head.appendChild(nextLink)
+        }
+    }
+}
+
 export {
     rememberThePassword,
     authorization,
@@ -157,8 +215,10 @@ export {
     coverClickAction,
     startupPage,
     showLastDownloadTime,
+    snowEffect,
     color,
     colorChange,
+    applyThemeUrl,
     init,
     initTheme,
     initLayout,

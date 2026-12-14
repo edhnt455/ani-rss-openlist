@@ -176,3 +176,10 @@ mvn -o -B \
 ```
 
 未连接真实 115/OpenList，未推送或部署。升级无需修改配置或环境变量，备份配置目录时保留新增的清理记录文件。旧版已经清除任务记录的孤立目录无法恢复归属，不执行仅凭名称的全盘删除；确认任务结束且目录为空后需手动清理一次。回退可恢复旧 JAR/镜像及升级前的配置目录，云端归档文件不受影响；旧版不读取新增清理记录文件。
+
+## 2026-12-14 同步上游 v4.0.2
+
+- 从 main 的 cb3167c7 合并 f4416a80，保留本分支发布流程、OpenList 内置下载器和任务管理页面。下载路径由 DownloadPathResolver 统一解析，通知插件复用原有完成通知投递流程。
+- Maven 下载 Node 无进展，停止该次构建。使用本机 Node 26.15.0，在 ani-rss-ui 执行 npx --yes pnpm@12.15.0 install --frozen-lockfile 和 npm run build，生产构建通过。
+- 在 JDK 27 下使用 Mockito 5.24.0 javaagent 和 -Dnet.bytebuddy.experimental=true，执行 Maven package 时传入 -Dskip.installnodepnpm -Dskip.pnpm。共 241 项，240 通过，外部 Bangumi 手动测试跳过，失败和错误均为 0。
+- 以临时配置和回环地址启动最终 JAR，版本 4.0.2，首页 HTTP 200 且包含应用挂载节点。未使用真实账号联调，未在线安装第三方插件。

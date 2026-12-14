@@ -3,6 +3,7 @@ package ani.rss.config;
 import ani.rss.commons.FileUtils;
 import ani.rss.entity.Config;
 import ani.rss.entity.Login;
+import ani.rss.entity.Theme;
 import ani.rss.enums.AniSortTypeEnum;
 import ani.rss.enums.BgmTokenTypeEnum;
 import ani.rss.enums.OffsetTypeEnum;
@@ -15,6 +16,7 @@ import cn.hutool.system.OsInfo;
 import cn.hutool.system.SystemUtil;
 
 import java.io.File;
+import java.net.Proxy;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -116,7 +118,7 @@ public class DefaultConfigFactory {
                 telegram.org
                 """;
         return config.setRssSleepMinutes(15)
-                .setMikanHost("https://mikanani.me")
+                .setMikanHost(AniRssProperties.current().getSources().getMikan().normalizedHost())
                 .setTmdbApi("https://api.themoviedb.org")
                 .setTmdbApiKey("")
                 .setTmdbImage("https://image.tmdb.org")
@@ -148,7 +150,7 @@ public class DefaultConfigFactory {
                 .setSeedingTimeLimit(-2)
                 .setInactiveSeedingTimeLimit(-2)
                 .setSkip5(true)
-                .setStandbyRss(false)
+                .setStandbyRss(true)
                 .setCoexist(false)
                 .setLogsMax(128)
                 .setDebug(false)
@@ -158,6 +160,7 @@ public class DefaultConfigFactory {
                 .setProxyPort(8080)
                 .setProxyUsername("")
                 .setProxyPassword("")
+                .setProxyType(Proxy.Type.HTTP)
                 .setDownloadCount(0)
                 // 默认登录信息与检测方法共用常量，密码保存 MD5 摘要。
                 .setLogin(
@@ -197,6 +200,8 @@ public class DefaultConfigFactory {
                 .setAutoUpdate(false)
                 .setVersion("")
                 .setBgmImageSize("medium")
+                // 默认主题不加载外部 CSS
+                .setTheme(new Theme("默认", "", "", List.of()))
                 .setCustomCss("")
                 .setCustomJs("")
                 .setCustomEpisode(false)

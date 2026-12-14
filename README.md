@@ -36,7 +36,7 @@
 
 **下载任务清理：** WebUI 的“下载”页支持逐个“删除任务”；“失败”标签页可一键“清理失败任务”。这些操作删除任务和记录，保留已下载文件，不会删除订阅或种子缓存。OpenList 已确认归档成功的任务会自动删除没有任何文件的暂存目录；清除下载任务后仍会保留独立的待清理记录，目录读取或删除失败时至少间隔五分钟重试，重启后继续。未完成任务和仍含文件的目录保留。旧版已清除任务记录的孤立目录无法恢复对应关系，需在确认任务结束且目录为空后手动清理一次。OpenList 后台已不存在的历史失败任务也可清理，无需手工修改 `openlist-tasks.json`。后台状态查询或删除失败时保留记录并提示重试；批量清理会跳过已恢复的任务。持续启用的订阅仍可能按原有规则发起后续下载。
 
-推送更新到 `main` 时，`OpenList check` 自动运行，先跑 OpenList 相关测试，再执行 `mvn package -DskipTests` 确认能编译打包。两步都通过后，推送 `release-v<版本>`。这个版本已经发布过时，补丁号加一并提交新版本，再推送新标签。已有标签不移动。当前代码版本 `3.3.6`，发布时对应 `release-v3.3.6` 和 `registry.cn-hangzhou.aliyuncs.com/skyhook-image/ani-rss-openlist:3.3.6`。规则见 [Docker 镜像说明](docker/README.md)。
+推送更新到 `main` 时，`OpenList check` 自动运行，先跑 OpenList 相关测试，再执行 `mvn package -DskipTests` 确认能编译打包。两步都通过后，推送 `release-v<版本>`。这个版本已经发布过时，补丁号加一并提交新版本，再推送新标签。已有标签不移动。当前代码版本 `4.0.2`，发布时对应 `release-v4.0.2` 和 `registry.cn-hangzhou.aliyuncs.com/skyhook-image/ani-rss-openlist:4.0.2`。规则见 [Docker 镜像说明](docker/README.md)。
 
 **上游自动同步已暂停。** GitHub 上的同步工作流已禁用，配置中的定时触发已移除。保留相关代码和手动入口，供以后恢复。说明见 [上游同步说明](docs/upstream-sync.md)。
 

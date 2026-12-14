@@ -61,45 +61,31 @@ export let deleteAni = (deleteFiles, ids) => api.post(`api/deleteAni?deleteFiles
 export let about = () => api.post('api/about')
 
 /**
+ * 查看 JDK 与 JVM 运行信息
+ * @returns {Promise<unknown>}
+ */
+export let jvm = () => api.post('api/jvm')
+
+/**
  * 更新
  * @returns {Promise<unknown>}
  */
 export let update = () => api.post('api/update')
 
 /**
- * 获取Mikan番剧列表
- * @param text 关键词
- * @param season 季度
+ * 获取指定 RSS 数据源（mikan / anibt / ag）的番剧列表
+ * @param params { source, text?, season?, year?, bgmUrl? }
  * @returns {Promise<unknown>}
  */
-export let mikan = (text, season) => api.post(`api/mikan?text=${text}`, season)
+export let rssSourceList = (params) => api.post('api/rssSource/list', params)
 
 /**
- * 获取Mikan番剧的字幕组列表
- * @param url 番剧url
+ * 获取指定 RSS 数据源的番剧字幕组列表
+ * @param source 数据源标识（mikan / anibt / ag）
+ * @param id 番剧查询凭证
  * @returns {Promise<unknown>}
  */
-export let mikanGroup = (url) => api.post(`api/mikanGroup?url=${url}`)
-
-/**
- * 获取AniBT番剧的字幕组列表
- * @param url 番剧url
- * @returns {Promise<unknown>}
- */
-export let aniBTGroup = (url) => api.post(`api/aniBTGroup?bgmId=${url}`)
-
-/**
- * 获取AnimeGarden番剧列表
- * @returns {Promise<unknown>}
- */
-export let animeGardenList = (bgmUrl) => api.post(`api/animeGardenList?bgmUrl=${bgmUrl}`)
-
-/**
- * 获取AnimeGarden番剧的字幕组列表
- * @param bgmId 番剧ID
- * @returns {Promise<unknown>}
- */
-export let animeGardenGroup = (bgmId) => api.post(`api/animeGardenGroup?bgmId=${bgmId}`)
+export let rssSourceGroups = (source, id) => api.post('api/rssSource/groups', {source, id})
 
 /**
  * 刷新全部订阅
@@ -160,6 +146,12 @@ export let getThemoviedbGroup = (ani) => api.post('api/getThemoviedbGroup', ani)
  * @returns {Promise<unknown>}
  */
 export let testNotification = (notificationConfig) => api.post('api/testNotification', notificationConfig)
+
+/**
+ * 获取已加载的通知插件列表
+ * @returns {Promise<unknown>}
+ */
+export let notificationPlugins = () => api.post('api/notificationPlugins')
 
 /**
  * 新的通知
@@ -313,6 +305,39 @@ export let clearCache = () => api.post('api/clearCache')
  * @param config 设置
  * @returns {Promise<unknown>}
  */
+/**
+ * 获取已注册的下载器列表（含外部插件）
+ * @returns {Promise<unknown>}
+ */
+export let downloadTools = () => api.post('api/downloadTools')
+
+/**
+ * 获取插件源与本地已安装插件列表
+ * @param refresh 是否强制刷新远程插件源缓存
+ * @returns {Promise<unknown>}
+ */
+export let plugins = (refresh = false) => api.post(`api/plugins?refresh=${refresh}`)
+
+/**
+ * 安装或更新插件
+ * @param plugin 插件信息
+ * @returns {Promise<unknown>}
+ */
+export let installPlugin = (plugin) => api.post('api/plugins/install', plugin)
+
+/**
+ * 一键更新所有存在新版本的已安装插件
+ * @returns {Promise<unknown>}
+ */
+export let updateAllPlugins = () => api.post('api/plugins/updateAll')
+
+/**
+ * 卸载本地插件
+ * @param filename 插件 JAR 文件名
+ * @returns {Promise<unknown>}
+ */
+export let deletePlugin = (filename) => api.post(`api/plugins/delete?filename=${encodeURIComponent(filename)}`)
+
 export let downloadLoginTest = (config) => api.post('api/downloadLoginTest', config)
 
 /**
@@ -375,19 +400,6 @@ export let getCollectionSubgroup = (info) => api.post('api/getCollectionSubgroup
 export let getAniBySubjectId = (id) => api.post(`api/getAniBySubjectId?id=${id}`)
 
 /**
- * 获取AniBT番剧列表
- * @param season 季度
- * @param bgmUrl
- * @param text
- * @returns {Promise<unknown>}
- */
-export let aniBT = (season, bgmUrl, text) => api.post('api/aniBT', {
-    season,
-    bgmUrl,
-    title: text
-})
-
-/**
  * 删除缓存的种子
  * @param id 订阅id
  * @param hash 种子hash
@@ -396,3 +408,10 @@ export let aniBT = (season, bgmUrl, text) => api.post('api/aniBT', {
 export let deleteTorrent = (id, hash) => api.post(`api/deleteTorrent?id=${id}&hash=${hash}`)
 
 export let ping = () => api.get("api/ping")
+
+/**
+ * 获取在线主题列表
+ * @param refresh 是否强制刷新
+ * @returns {Promise<unknown>}
+ */
+export let themes = (refresh = false) => api.get(`api/themes?refresh=${refresh}`)

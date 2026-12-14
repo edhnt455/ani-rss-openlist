@@ -15,6 +15,7 @@ import cn.hutool.core.bean.copier.CopyOptions;
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.lang.func.Func1;
 import cn.hutool.core.lang.func.LambdaUtil;
+import cn.hutool.core.util.ObjectUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.system.OsInfo;
 import cn.hutool.system.SystemUtil;
@@ -22,6 +23,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.io.File;
 import java.util.List;
+import java.util.function.Consumer;
 
 @Slf4j
 public class ConfigUtil {
@@ -66,6 +68,21 @@ public class ConfigUtil {
     }
 
     /**
+     * 获取当前配置的只读副本快照，避免多线程并发读取到写盘/重载过程中的半更新状态。
+     */
+    public static synchronized Config snapshot() {
+        return ObjectUtil.clone(CONFIG);
+    }
+
+    /**
+     * 在统一同步锁保护下修改配置并原子落盘。
+     */
+    public static synchronized void update(Consumer<Config> mutator) {
+        mutator.accept(CONFIG);
+        sync();
+    }
+
+    /**
      * 加载设置
      */
     public static synchronized void load() {
@@ -102,6 +119,7 @@ public class ConfigUtil {
         } catch (Exception e) {
             log.error("保存失败 {}", configFile);
             log.error(e.getMessage(), e);
+            throw new IllegalStateException("保存配置文件失败: " + e.getMessage(), e);
         }
     }
 

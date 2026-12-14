@@ -10,6 +10,7 @@
           <el-option label="qBittorrent" value="qBittorrent"/>
           <el-option label="Transmission" value="Transmission"/>
           <el-option label="Aria2" value="Aria2"/>
+          <el-option v-for="tool in pluginTools" :key="tool" :label="tool + '（插件）'" :value="tool"/>
           <el-option label="OpenList" value="OpenList"/>
         </el-select>
       </SettingsItem>
@@ -270,7 +271,7 @@
 <script setup>
 import SettingsItem from "@/view/custom/SettingsItem.vue";
 import OpenListImportSettings from "@/view/config/download/OpenListImportSettings.vue";
-import {computed, ref} from "vue";
+import {computed, onMounted, ref} from "vue";
 import {ElMessage, ElText} from "element-plus";
 import {Key, User} from "@element-plus/icons-vue";
 import qBittorrentView from "@/view/config/download/qBittorrentView.vue";
@@ -328,6 +329,18 @@ let openListRootLabel = computed(() => openListRoot.value || '/115/Media/Animati
 let openListSave = computed(() => props.config.downloadToolType === 'OpenList' && openListRoot.value)
 
 let activeName = ref([])
+
+const pluginTools = ref([])
+onMounted(async () => {
+  try {
+    const res = await http.downloadTools()
+    if (Array.isArray(res.data)) {
+      pluginTools.value = res.data.filter(name => !['OpenList', 'qBittorrent', 'Transmission', 'Aria2'].includes(name))
+    }
+  } catch {
+    ElMessage.warning('下载器插件列表加载失败，仍可使用内置下载器')
+  }
+})
 
 let props = defineProps(['config'])
 </script>

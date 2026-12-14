@@ -343,22 +343,65 @@ public class TorrentUtil {
     }
 
     /**
+     * 获取所有已注册的下载器名称列表（内置下载器优先，外部插件按名称排序）
+     *
+     * @return 下载器名称列表
+     */
+    public static List<String> listDownloadTools() {
+        List<String> builtIn = List.of("qBittorrent", "Transmission", "Aria2", "OpenList");
+        List<String> registered = SpringUtil.getBeansOfType(BaseDownload.class)
+                .values()
+                .stream()
+                .map(d -> d.getClass().getSimpleName())
+                .distinct()
+                .toList();
+
+        List<String> result = new ArrayList<>();
+        for (String name : builtIn) {
+            if (registered.contains(name)) {
+                result.add(name);
+            }
+        }
+        registered.stream()
+                .filter(name -> !builtIn.contains(name))
+                .sorted()
+                .forEach(result::add);
+        return result;
+    }
+
+    /**
+     * 按下载器名称从 Spring 容器中获取下载器实例（同时兼容内置下载器与外部插件）
+     *
+     * @param name 下载器类名（如 qBittorrent、Aria2、Transmission 或插件类名）
+     * @return 下载器实例
+     */
+    public static BaseDownload getDownload(String name) {
+        return SpringUtil.getBeansOfType(BaseDownload.class)
+                .values()
+                .stream()
+                .filter(d -> d.getClass().getSimpleName().equals(name))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("未找到下载工具: " + name));
+    }
+
+    /**
      * 初始化下载工具
      */
     public static void loadDownloadTool() {
         String download = CONFIG.getDownloadToolType();
 
         if ("Alist".equals(download)) {
-            download = "OpenList";
-            CONFIG.setDownloadToolType(download);
+            CONFIG.setDownloadToolType("OpenList");
             ConfigUtil.sync();
         }
-        if (!List.of("Aria2", "qBittorrent", "Transmission", "OpenList").contains(download)) {
-            download = "qBittorrent";
-        }
-
-        DOWNLOAD = SpringUtil.getBean(ClassUtil.loadClass("ani.rss.download." + download));
-        log.info("下载工具 {}", download);
+        String tool = CONFIG.getDownloadToolType();
+        DOWNLOAD = SpringUtil.getBeansOfType(BaseDownload.class)
+                .values()
+                .stream()
+                .filter(d -> d.getClass().getSimpleName().equals(tool))
+                .findFirst()
+                .orElseGet(() -> getDownload("qBittorrent"));
+        log.info("下载工具 {}", DOWNLOAD.getClass().getSimpleName());
     }
 
     /**

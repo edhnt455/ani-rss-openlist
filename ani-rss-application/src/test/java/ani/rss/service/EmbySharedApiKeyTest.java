@@ -130,12 +130,12 @@ class EmbySharedApiKeyTest {
             assertEquals(1, EpisodeImportProbe.libraries(ConfigUtil.CONFIG).size());
             assertEquals(1, refresh.getViews(channel).size());
             refresh.refresh(channel);
-            assertEquals(List.of("shared-token", "shared-token", "shared-token", "shared-token"), tokens);
+            assertEquals(List.of("shared-token", "shared-token", "shared-token", "shared-token", "shared-token"), tokens);
             tokens.clear();
             ConfigUtil.CONFIG.setEmbyImportApiKey("rotated-token");
             EpisodeImportProbe.libraries(ConfigUtil.CONFIG);
             refresh.refresh(channel);
-            assertEquals(List.of("rotated-token", "rotated-token", "rotated-token"), tokens);
+            assertEquals(List.of("rotated-token", "rotated-token", "rotated-token", "rotated-token"), tokens);
             http.verify(() -> HttpReq.post(startsWith(host + "/emby/Items/anime/Refresh?")), times(2));
         }
     }
@@ -154,7 +154,7 @@ class EmbySharedApiKeyTest {
             spring.when(() -> SpringUtil.getBean(EmbyRefreshService.class)).thenReturn(refresh);
             new EmbyRefreshNotification().test(channel, null, "test", NotificationStatusEnum.DOWNLOAD_START);
         }
-        assertEquals(List.of("draft-token", "draft-token", "draft-token", "draft-token"), tokens);
+        assertEquals(List.of("draft-token", "draft-token", "draft-token", "draft-token", "draft-token"), tokens);
         assertEquals("saved-token", ConfigUtil.CONFIG.getEmbyImportApiKey());
     }
 
@@ -174,13 +174,33 @@ class EmbySharedApiKeyTest {
                 .setEmbyRefreshViewIds(List.of("anime"));
     }
 
+    @Test
+    void jellyfinRefreshUsesItemsWithoutEmbyPrefix() {
+        String host = "http://jellyfin:8096";
+        try (var http = mockEmby("Jellyfin Server")) {
+            refresh.refresh(channel().setEmbyHost(host), "draft-token");
+            http.verify(() -> HttpReq.post(startsWith(host + "/Items/anime/Refresh?")));
+            assertEquals(List.of("draft-token", "draft-token", "draft-token"), tokens);
+        }
+    }
+
     private MockedStatic<HttpReq> mockEmby() {
+        return mockEmby("Emby Server");
+    }
+
+    private MockedStatic<HttpReq> mockEmby(String product) {
         var request = mock(HttpRequest.class, RETURNS_SELF);
         var response = mock(HttpResponse.class);
-        when(response.body()).thenReturn("{\"Items\":[{\"Id\":\"anime\",\"Name\":\"动漫\"}]}");
+        when(response.body()).thenReturn("{\"ProductName\":\"" + product + "\",\"Items\":[{\"Id\":\"anime\",\"Name\":\"动漫\"}]}");
         when(response.isOk()).thenReturn(true);
         when(request.header(eq("X-Emby-Token"), anyString())).thenAnswer(call -> {
             tokens.add(call.getArgument(1));
+            return request;
+        });
+        when(request.headerMap(anyMap(), eq(true))).thenAnswer(call -> {
+            String auth = call.<java.util.Map<String, String>>getArgument(0).get("Authorization");
+            assertTrue(auth.startsWith("MediaBrowser Token=\""));
+            tokens.add(auth.split("\"")[1]);
             return request;
         });
         when(request.thenFunction(any())).thenAnswer(call ->
