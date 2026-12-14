@@ -596,7 +596,7 @@ class EpisodeImportServiceTest {
         try (var aniUtil = mockStatic(AniUtil.class); var torrents = mockStatic(TorrentUtil.class);
              var notifications = mockStatic(NotificationUtil.class)) {
             torrents.when(() -> TorrentUtil.getTorrent(any(), any())).thenReturn(torrent);
-            drain(() -> "unsupported".equals(row(a, 1).history()));
+            drain(() -> "unsupported".equals(row(a, 1).history()) && row(a, 1).status() == STRM_READY);
             assertEquals(STRM_READY, row(a, 1).status());
             verify(moviePilot, times(1)).recordTransfer(any(), any());
             service.process();
